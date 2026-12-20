@@ -1,9 +1,9 @@
 
 #!/usr/bin/env python3
 # ============================================================
-# BITUNIX - ESCANER DE PRESION HISTORICA
+# BITUNIX - ESCANER DE PRESION HISTORICA V2
 # 15 VELAS CERRADAS DE 1 MINUTO
-# Oscilador de presion tipo MACD
+# MACD DE PRESION CON UMBRALES NORMALIZADOS
 #
 # INDEPENDIENTE DE V7
 # SOLO LECTURA - NO EJECUTA OPERACIONES
@@ -15,7 +15,6 @@ from datetime import datetime, timezone
 
 BASE_URL = "https://fapi.bitunix.com"
 
-# Primera prueba
 SYMBOLS = ["BASUSDT"]
 
 INTERVAL = "1m"
@@ -41,7 +40,6 @@ def obtener_velas(symbol):
     )
 
     response.raise_for_status()
-
     payload = response.json()
 
     if str(payload.get("code")) != "0":
@@ -57,7 +55,6 @@ def obtener_velas(symbol):
     velas = []
 
     for item in data:
-
         try:
             vela = {
                 "time": int(item["time"]),
@@ -79,7 +76,7 @@ def obtener_velas(symbol):
 
     velas.sort(key=lambda x: x["time"])
 
-    # Excluir la vela actual todavía abierta.
+    # Excluir vela todavía abierta.
     minuto_actual = int(time.time() // 60 * 60 * 1000)
 
     velas = [
@@ -89,14 +86,13 @@ def obtener_velas(symbol):
 
     if len(velas) < CANDLE_COUNT:
         raise RuntimeError(
-            f"Solo hay {len(velas)} velas cerradas disponibles"
+            f"Solo hay {len(velas)} velas cerradas"
         )
 
     return velas[-CANDLE_COUNT:]
 
 
 def limitar(valor, minimo=-1, maximo=1):
-
     return max(minimo, min(maximo, valor))
 
 
@@ -161,40 +157,33 @@ def analizar_presion(velas):
     compras = 0.0
     ventas = 0.0
 
+    # Escala normalizada entre -1 y +1.
     serie = []
 
     for vela in velas:
 
         fuerza = calcular_presion_vela(vela)
-
         volumen = vela["quoteVol"]
 
         compras += volumen * max(fuerza, 0)
-
         ventas += volumen * max(-fuerza, 0)
 
-        serie.append(fuerza * 100)
+        serie.append(fuerza)
 
     total = compras + ventas
 
     if total > 0:
 
-        porcentaje_compra = (
-            compras / total * 100
-        )
-
-        porcentaje_venta = (
-            ventas / total * 100
-        )
+        porcentaje_compra = compras / total * 100
+        porcentaje_venta = ventas / total * 100
 
     else:
 
         porcentaje_compra = 50.0
         porcentaje_venta = 50.0
 
-    # Oscilador tipo MACD
+    # MACD de presión normalizado.
     media_rapida = ema(serie, 5)
-
     media_lenta = ema(serie, 13)
 
     macd = [
@@ -205,11 +194,45 @@ def analizar_presion(velas):
 
     linea_senal = ema(macd, 4)
 
-    histograma = (
-        macd[-1] - linea_senal[-1]
+    histograma = macd[-1] - linea_senal[-1]
+
+    # Umbrales proporcionales a la presión observada.
+    promedio_presion = sum(
+        abs(x) for x in serie
+    ) / len(serie)
+
+    umbral = max(
+        0.02,
+        promedio_presion * 0.10
     )
 
-    # Dominio del mercado
+    # Dirección del MACD.
+    if macd[-1] > umbral:
+
+        direccion_macd = "DIRECCION COMPRADORA"
+
+    elif macd[-1] < -umbral:
+
+        direccion_macd = "DIRECCION VENDEDORA"
+
+    else:
+
+        direccion_macd = "DIRECCION NEUTRAL"
+
+    # Aceleración del impulso.
+    if histograma > umbral:
+
+        aceleracion = "ACELERANDO HACIA COMPRADORES"
+
+    elif histograma < -umbral:
+
+        aceleracion = "ACELERANDO HACIA VENDEDORES"
+
+    else:
+
+        aceleracion = "SIN ACELERACION CLARA"
+
+    # Dominio por volumen y comportamiento de las velas.
     if porcentaje_venta >= 65:
 
         dominio = "PRESION VENDEDORA FUERTE"
@@ -230,18 +253,24 @@ def analizar_presion(velas):
 
         dominio = "PRESION EQUILIBRADA"
 
-    # Dirección del impulso
-    if histograma > 0.15:
+    # Lectura conjunta: dominio + dirección MACD.
+    if (
+        porcentaje_venta >= 55
+        and macd[-1] < -umbral
+    ):
 
-        impulso = "AUMENTANDO HACIA COMPRADORES"
+        lectura = "SHORT - PRESION ALINEADA"
 
-    elif histograma < -0.15:
+    elif (
+        porcentaje_compra >= 55
+        and macd[-1] > umbral
+    ):
 
-        impulso = "AUMENTANDO HACIA VENDEDORES"
+        lectura = "LONG - PRESION ALINEADA"
 
     else:
 
-        impulso = "SIN IMPULSO CLARO"
+        lectura = "MIXTO - SIN CONFIRMACION"
 
     return {
         "buy_pct": porcentaje_compra,
@@ -249,8 +278,11 @@ def analizar_presion(velas):
         "macd": macd[-1],
         "signal": linea_senal[-1],
         "histogram": histograma,
+        "threshold": umbral,
         "dominance": dominio,
-        "momentum": impulso,
+        "macd_direction": direccion_macd,
+        "acceleration": aceleracion,
+        "reading": lectura,
         "last_time": velas[-1]["time"],
         "candle_count": len(velas)
     }
@@ -262,15 +294,11 @@ def analizar_presion(velas):
 
 def main():
 
-    print("=" * 55)
-
-    print("BITUNIX - ESCANER DE PRESION HISTORICA")
-
+    print("=" * 58)
+    print("BITUNIX - ESCANER DE PRESION HISTORICA V2")
     print("15 VELAS CERRADAS DE 1 MINUTO")
-
     print("Solo lectura - No ejecuta operaciones")
-
-    print("=" * 55)
+    print("=" * 58)
 
     for symbol in SYMBOLS:
 
@@ -279,7 +307,6 @@ def main():
         try:
 
             velas = obtener_velas(symbol)
-
             resultado = analizar_presion(velas)
 
             hora = datetime.fromtimestamp(
@@ -287,18 +314,11 @@ def main():
                 tz=timezone.utc
             ).strftime("%Y-%m-%d %H:%M:%S UTC")
 
-            print("\n" + "=" * 55)
-
+            print("\n" + "=" * 58)
             print(f"MONEDA: {symbol}")
-
-            print(
-                f"VELAS ANALIZADAS: "
-                f"{resultado['candle_count']}"
-            )
-
+            print(f"VELAS ANALIZADAS: {resultado['candle_count']}")
             print(f"ULTIMA VELA: {hora}")
-
-            print("-" * 55)
+            print("-" * 58)
 
             print(
                 f"PRESION COMPRADORA: "
@@ -310,54 +330,65 @@ def main():
                 f"{resultado['sell_pct']:.2f}%"
             )
 
-            print("-" * 55)
-
-            print(
-                f"DOMINIO: "
-                f"{resultado['dominance']}"
-            )
+            print("-" * 58)
+            print(f"DOMINIO: {resultado['dominance']}")
 
             print(
                 f"MACD PRESION: "
-                f"{resultado['macd']:+.3f}"
+                f"{resultado['macd']:+.4f}"
             )
 
             print(
                 f"LINEA SENAL: "
-                f"{resultado['signal']:+.3f}"
+                f"{resultado['signal']:+.4f}"
             )
 
             print(
                 f"HISTOGRAMA: "
-                f"{resultado['histogram']:+.3f}"
+                f"{resultado['histogram']:+.4f}"
             )
 
             print(
-                f"IMPULSO: "
-                f"{resultado['momentum']}"
+                f"UMBRAL ADAPTATIVO: "
+                f"{resultado['threshold']:.4f}"
             )
 
-            print("-" * 55)
+            print("-" * 58)
+            print(
+                f"DIRECCION MACD: "
+                f"{resultado['macd_direction']}"
+            )
 
+            print(
+                f"ACELERACION: "
+                f"{resultado['acceleration']}"
+            )
+
+            print("-" * 58)
+            print(f"LECTURA: {resultado['reading']}")
+
+            print("-" * 58)
             print(
                 f"TIEMPO DE CONSULTA: "
                 f"{time.monotonic() - inicio:.2f} segundos"
             )
 
             print(
-                "NOTA: Presion estimada con OHLCV; "
-                "no es delta real de agresores."
+                "NOTA: Presion estimada con OHLCV. "
+                "No equivale a delta real de agresores."
             )
 
-            print("=" * 55)
+            print(
+                "La lectura LONG/SHORT es orientativa, "
+                "no una orden ni garantia de direccion."
+            )
+
+            print("=" * 58)
 
         except Exception as error:
 
-            print(
-                f"\nERROR EN {symbol}: {error}"
-            )
+            print(f"\nERROR EN {symbol}: {error}")
 
 
 if __name__ == "__main__":
-
     main()
