@@ -7,7 +7,7 @@ import websocket
 
 SYMBOL = "BASUSDT"
 WS_URL = "wss://fapi.bitunix.com/public/"
-DURATION_SECONDS = 90
+DURATION_SECONDS = 900
 
 buy_volume = 0.0
 sell_volume = 0.0
