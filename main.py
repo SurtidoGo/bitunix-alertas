@@ -46,6 +46,153 @@ logging.basicConfig(
 
 
 # ============================================================
+# MODULO DE PRESION ESTIMADA V1
+# 15 VELAS CERRADAS DE 1 MINUTO
+# INFORMATIVO - NO MODIFICA LA ESTRATEGIA V7
+# ============================================================
+
+PRESION_VELAS = 15
+PRESION_TIMEOUT = 6
+
+
+def ema_presion(valores, periodo):
+    if not valores:
+        return []
+
+    alpha = 2 / (periodo + 1)
+    resultado = [valores[0]]
+
+    for valor in valores[1:]:
+        resultado.append(alpha * valor + (1 - alpha) * resultado[-1])
+
+    return resultado
+
+
+def analizar_presion_rapida(simbolo):
+    try:
+        respuesta = requests.get(
+            BASE_URL + "/api/v1/futures/market/kline",
+            params={
+                "symbol": simbolo,
+                "interval": "1m",
+                "limit": PRESION_VELAS + 2,
+                "type": "LAST_PRICE"
+            },
+            timeout=PRESION_TIMEOUT
+        )
+        respuesta.raise_for_status()
+        payload = respuesta.json()
+
+        if str(payload.get("code")) != "0":
+            return None
+
+        datos = payload.get("data")
+        if not isinstance(datos, list):
+            return None
+
+        velas = []
+        for item in datos:
+            try:
+                v = {
+                    "time": int(item["time"]),
+                    "open": float(item["open"]),
+                    "high": float(item["high"]),
+                    "low": float(item["low"]),
+                    "close": float(item["close"]),
+                    "quoteVol": float(item["quoteVol"])
+                }
+                if v["high"] >= v["low"] and v["quoteVol"] >= 0:
+                    velas.append(v)
+            except (KeyError, TypeError, ValueError):
+                continue
+
+        velas.sort(key=lambda x: x["time"])
+        minuto_actual = int(time.time() // 60 * 60 * 1000)
+        velas = [v for v in velas if v["time"] + 60000 <= minuto_actual]
+        velas = velas[-PRESION_VELAS:]
+
+        if len(velas) < PRESION_VELAS:
+            return None
+
+        compras = 0.0
+        ventas = 0.0
+        serie = []
+
+        for v in velas:
+            rango = v["high"] - v["low"]
+            if rango <= 0:
+                fuerza = 0.0
+            else:
+                cuerpo = (v["close"] - v["open"]) / rango
+                posicion = ((v["close"] - v["low"]) / rango) * 2 - 1
+                fuerza = max(-1, min(1, 0.65 * cuerpo + 0.35 * posicion))
+
+            volumen = v["quoteVol"]
+            compras += volumen * max(fuerza, 0)
+            ventas += volumen * max(-fuerza, 0)
+            serie.append(fuerza)
+
+        total = compras + ventas
+        if total > 0:
+            compra_pct = compras / total * 100
+            venta_pct = ventas / total * 100
+        else:
+            compra_pct = 50.0
+            venta_pct = 50.0
+
+        rapida = ema_presion(serie, 5)
+        lenta = ema_presion(serie, 13)
+        macd = [a - b for a, b in zip(rapida, lenta)]
+        senal = ema_presion(macd, 4)
+
+        valor_macd = macd[-1]
+        valor_senal = senal[-1]
+        histograma = valor_macd - valor_senal
+        promedio = sum(abs(x) for x in serie) / len(serie)
+        umbral = max(0.02, promedio * 0.10)
+
+        if valor_macd > umbral:
+            direccion = "COMPRADORA"
+        elif valor_macd < -umbral:
+            direccion = "VENDEDORA"
+        else:
+            direccion = "NEUTRAL"
+
+        if histograma > umbral:
+            aceleracion = "HACIA COMPRADORES"
+        elif histograma < -umbral:
+            aceleracion = "HACIA VENDEDORES"
+        else:
+            aceleracion = "SIN ACELERACION CLARA"
+
+        if venta_pct >= 65:
+            dominio = "VENDEDORA FUERTE"
+        elif venta_pct >= 55:
+            dominio = "VENDEDORA MODERADA"
+        elif compra_pct >= 65:
+            dominio = "COMPRADORA FUERTE"
+        elif compra_pct >= 55:
+            dominio = "COMPRADORA MODERADA"
+        else:
+            dominio = "EQUILIBRADA"
+
+        return {
+            "buy_pct": compra_pct,
+            "sell_pct": venta_pct,
+            "macd": valor_macd,
+            "signal": valor_senal,
+            "histogram": histograma,
+            "direction": direccion,
+            "acceleration": aceleracion,
+            "dominance": dominio
+        }
+
+    except Exception as error:
+        logging.warning("No se pudo calcular presión para %s: %s", simbolo, error)
+        return None
+
+
+# ============================================================
 # HTTP Y TELEGRAM
 # ============================================================
 
@@ -795,6 +942,19 @@ def crear_mensaje(s):
         "%d/%m/%Y %H:%M:%S"
     )
 
+    presion = s.get("pressure")
+    if presion:
+        presion_texto = (
+            f"Compras: {presion['buy_pct']:.1f}% | Ventas: {presion['sell_pct']:.1f}%\n"
+            f"Dominio: {presion['dominance']}\n"
+            f"MACD: {presion['macd']:+.4f} | Señal: {presion['signal']:+.4f}\n"
+            f"Histograma: {presion['histogram']:+.4f}\n"
+            f"Dirección: {presion['direction']}\n"
+            f"Aceleración: {presion['acceleration']}"
+        )
+    else:
+        presion_texto = "Datos de presión no disponibles en este ciclo"
+
     return (
         f"{color} <b>{s['side']} · "
         f"{html.escape(s['symbol'])}</b>\n"
@@ -827,6 +987,10 @@ def crear_mensaje(s):
         f"Volumen 24H: {s['volume24']:,.0f} USDT\n"
         f"RSI 15M: {s['rsi']:.1f}\n"
         f"EMA20 15M: {s['ema20']:.8g}\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"<b>PRESIÓN ESTIMADA · 1M</b>\n"
+        f"{presion_texto}\n"
+        f"<i>Estimación OHLCV; no es delta real y no modifica la señal.</i>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"<b>¿POR QUÉ APARECE?</b>\n"
         f"{evidencia}\n"
@@ -886,6 +1050,9 @@ def main():
 
         if estado.get(clave) == señal["candle_id"]:
             continue
+
+        # Añade contexto; no filtra ni modifica la señal original.
+        señal["pressure"] = analizar_presion_rapida(simbolo)
 
         mensaje = crear_mensaje(señal)
 
