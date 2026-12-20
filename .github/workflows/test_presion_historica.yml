@@ -1,0 +1,28 @@
+
+name: Prueba Presion Historica Bitunix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pressure-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencia
+        run: pip install requests
+
+      - name: Ejecutar escaner de presion
+        run: python presion_historica.py
