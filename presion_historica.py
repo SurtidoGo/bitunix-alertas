@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 BASE_URL = "https://fapi.bitunix.com"
 
-SYMBOLS = ["BASUSDT"]
+SYMBOLS = ["BASUSDT", "LABUSDT"]
 
 INTERVAL = "1m"
 CANDLE_COUNT = 15
