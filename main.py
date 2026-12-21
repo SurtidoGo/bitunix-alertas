@@ -177,20 +177,264 @@ def analizar_presion_rapida(simbolo):
             dominio = "EQUILIBRADA"
 
         return {
-            "buy_pct": compra_pct,
-            "sell_pct": venta_pct,
+            
+# ============================================================
+# MODULO DE PRESION ESTIMADA V2
+# 30 VELAS CERRADAS DE 1 MINUTO
+# COMPARA 15 ANTERIORES VS 15 RECIENTES
+# INFORMATIVO - NO MODIFICA LA ESTRATEGIA V7
+# ============================================================
+
+PRESION_VELAS = 30
+PRESION_TIMEOUT = 6
+
+
+def ema_presion(valores, periodo):
+    if not valores:
+        return []
+
+    alpha = 2 / (periodo + 1)
+    resultado = [valores[0]]
+
+    for valor in valores[1:]:
+        resultado.append(
+            alpha * valor + (1 - alpha) * resultado[-1]
+        )
+
+    return resultado
+
+
+def calcular_balance_presion(velas):
+    compras = 0.0
+    ventas = 0.0
+    serie = []
+
+    for v in velas:
+        rango = v["high"] - v["low"]
+
+        if rango <= 0:
+            fuerza = 0.0
+        else:
+            cuerpo = (v["close"] - v["open"]) / rango
+            posicion = (
+                ((v["close"] - v["low"]) / rango) * 2 - 1
+            )
+
+            fuerza = max(
+                -1,
+                min(1, 0.65 * cuerpo + 0.35 * posicion)
+            )
+
+        volumen = v["quoteVol"]
+
+        compras += volumen * max(fuerza, 0)
+        ventas += volumen * max(-fuerza, 0)
+
+        serie.append(fuerza)
+
+    total = compras + ventas
+
+    if total > 0:
+        compra_pct = compras / total * 100
+        venta_pct = ventas / total * 100
+    else:
+        compra_pct = 50.0
+        venta_pct = 50.0
+
+    return compra_pct, venta_pct, serie
+
+
+def analizar_presion_rapida(simbolo, lado):
+    try:
+        respuesta = requests.get(
+            BASE_URL + "/api/v1/futures/market/kline",
+            params={
+                "symbol": simbolo,
+                "interval": "1m",
+                "limit": PRESION_VELAS + 2,
+                "type": "LAST_PRICE"
+            },
+            timeout=PRESION_TIMEOUT
+        )
+
+        respuesta.raise_for_status()
+        payload = respuesta.json()
+
+        if str(payload.get("code")) != "0":
+            return None
+
+        datos = payload.get("data")
+
+        if not isinstance(datos, list):
+            return None
+
+        velas = []
+
+        for item in datos:
+            try:
+                v = {
+                    "time": int(item["time"]),
+                    "open": float(item["open"]),
+                    "high": float(item["high"]),
+                    "low": float(item["low"]),
+                    "close": float(item["close"]),
+                    "quoteVol": float(item["quoteVol"])
+                }
+
+                if (
+                    v["high"] >= v["low"]
+                    and v["quoteVol"] >= 0
+                ):
+                    velas.append(v)
+
+            except (KeyError, TypeError, ValueError):
+                continue
+
+        velas.sort(key=lambda x: x["time"])
+
+        minuto_actual = int(time.time() // 60 * 60 * 1000)
+
+        # Excluir siempre la vela que todavía está abierta.
+        velas = [
+            v for v in velas
+            if v["time"] + 60000 <= minuto_actual
+        ]
+
+        velas = velas[-PRESION_VELAS:]
+
+        if len(velas) < PRESION_VELAS:
+            return None
+
+        # Dos bloques: 15 minutos anteriores y 15 recientes.
+        bloque_anterior = velas[:15]
+        bloque_reciente = velas[15:]
+
+        compra_ant, venta_ant, serie_ant = (
+            calcular_balance_presion(bloque_anterior)
+        )
+
+        compra_rec, venta_rec, serie_rec = (
+            calcular_balance_presion(bloque_reciente)
+        )
+
+        serie_completa = serie_ant + serie_rec
+
+        # MACD estimado sobre las 30 velas.
+        rapida = ema_presion(serie_completa, 5)
+        lenta = ema_presion(serie_completa, 13)
+
+        macd = [
+            a - b for a, b in zip(rapida, lenta)
+        ]
+
+        senal = ema_presion(macd, 4)
+
+        valor_macd = macd[-1]
+        valor_senal = senal[-1]
+        histograma = valor_macd - valor_senal
+
+        promedio = (
+            sum(abs(x) for x in serie_completa)
+            / len(serie_completa)
+        )
+
+        umbral = max(0.02, promedio * 0.10)
+
+        if valor_macd > umbral:
+            direccion = "COMPRADORA"
+        elif valor_macd < -umbral:
+            direccion = "VENDEDORA"
+        else:
+            direccion = "NEUTRAL"
+
+        if histograma > umbral:
+            aceleracion = "HACIA COMPRADORES"
+        elif histograma < -umbral:
+            aceleracion = "HACIA VENDEDORES"
+        else:
+            aceleracion = "SIN ACELERACION CLARA"
+
+        # Evolución del balance comprador-vendedor.
+        balance_anterior = compra_ant - venta_ant
+        balance_reciente = compra_rec - venta_rec
+
+        cambio_presion = balance_reciente - balance_anterior
+
+        if cambio_presion >= 10:
+            evolucion = "AUMENTA PRESION COMPRADORA"
+        elif cambio_presion <= -10:
+            evolucion = "AUMENTA PRESION VENDEDORA"
+        else:
+            evolucion = "PRESION SIN CAMBIO SIGNIFICATIVO"
+
+        # Confirmación informativa según el lado de la señal.
+        direccion_ok = (
+            (lado == "LONG" and direccion == "COMPRADORA")
+            or
+            (lado == "SHORT" and direccion == "VENDEDORA")
+        )
+
+        aceleracion_ok = (
+            (lado == "LONG" and aceleracion == "HACIA COMPRADORES")
+            or
+            (lado == "SHORT" and aceleracion == "HACIA VENDEDORES")
+        )
+
+        direccion_contraria = (
+            (lado == "LONG" and direccion == "VENDEDORA")
+            or
+            (lado == "SHORT" and direccion == "COMPRADORA")
+        )
+
+        aceleracion_contraria = (
+            (lado == "LONG" and aceleracion == "HACIA VENDEDORES")
+            or
+            (lado == "SHORT" and aceleracion == "HACIA COMPRADORES")
+        )
+
+        if direccion_ok and aceleracion_ok:
+            confirmacion = "CONFIRMACION FUERTE"
+        elif direccion_ok or aceleracion_ok:
+            confirmacion = "CONFIRMACION MODERADA"
+        elif direccion_contraria and aceleracion_contraria:
+            confirmacion = "PRESION CONTRARIA"
+        else:
+            confirmacion = "MIXTA / SIN CONFIRMACION"
+
+        if venta_rec >= 65:
+            dominio = "VENDEDORA FUERTE"
+        elif venta_rec >= 55:
+            dominio = "VENDEDORA MODERADA"
+        elif compra_rec >= 65:
+            dominio = "COMPRADORA FUERTE"
+        elif compra_rec >= 55:
+            dominio = "COMPRADORA MODERADA"
+        else:
+            dominio = "EQUILIBRADA"
+
+        return {
+            "buy_previous": compra_ant,
+            "sell_previous": venta_ant,
+            "buy_recent": compra_rec,
+            "sell_recent": venta_rec,
+            "pressure_change": cambio_presion,
+            "evolution": evolucion,
             "macd": valor_macd,
             "signal": valor_senal,
             "histogram": histograma,
             "direction": direccion,
             "acceleration": aceleracion,
-            "dominance": dominio
+            "dominance": dominio,
+            "confirmation": confirmacion
         }
 
     except Exception as error:
-        logging.warning("No se pudo calcular presión para %s: %s", simbolo, error)
+        logging.warning(
+            "No se pudo calcular presión para %s: %s",
+            simbolo,
+            error
+        )
         return None
-
 
 # ============================================================
 # HTTP Y TELEGRAM
