@@ -11,6 +11,8 @@ import requests
 import pandas as pd
 import numpy as np
 
+from oro_giro import analizar_giro_tendencia
+
 
 # ============================================================
 # BITUNIX SCANNER V7
@@ -42,6 +44,265 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s"
 )
+
+
+# ============================================================
+# MODULO DE PRESION ESTIMADA V2
+# 30 VELAS CERRADAS DE 1 MINUTO
+# COMPARA 15 ANTERIORES VS 15 RECIENTES
+# INFORMATIVO - NO MODIFICA LA ESTRATEGIA V7
+# ============================================================
+
+PRESION_VELAS = 30
+PRESION_TIMEOUT = 6
+
+
+def ema_presion(valores, periodo):
+    if not valores:
+        return []
+
+    alpha = 2 / (periodo + 1)
+    resultado = [valores[0]]
+
+    for valor in valores[1:]:
+        resultado.append(
+            alpha * valor + (1 - alpha) * resultado[-1]
+        )
+
+    return resultado
+
+
+def calcular_balance_presion(velas):
+    compras = 0.0
+    ventas = 0.0
+    serie = []
+
+    for v in velas:
+        rango = v["high"] - v["low"]
+
+        if rango <= 0:
+            fuerza = 0.0
+        else:
+            cuerpo = (v["close"] - v["open"]) / rango
+            posicion = (
+                ((v["close"] - v["low"]) / rango) * 2 - 1
+            )
+
+            fuerza = max(
+                -1,
+                min(1, 0.65 * cuerpo + 0.35 * posicion)
+            )
+
+        volumen = v["quoteVol"]
+
+        compras += volumen * max(fuerza, 0)
+        ventas += volumen * max(-fuerza, 0)
+
+        serie.append(fuerza)
+
+    total = compras + ventas
+
+    if total > 0:
+        compra_pct = compras / total * 100
+        venta_pct = ventas / total * 100
+    else:
+        compra_pct = 50.0
+        venta_pct = 50.0
+
+    return compra_pct, venta_pct, serie
+
+
+def analizar_presion_rapida(simbolo, lado):
+    try:
+        respuesta = requests.get(
+            BASE_URL + "/api/v1/futures/market/kline",
+            params={
+                "symbol": simbolo,
+                "interval": "1m",
+                "limit": PRESION_VELAS + 2,
+                "type": "LAST_PRICE"
+            },
+            timeout=PRESION_TIMEOUT
+        )
+
+        respuesta.raise_for_status()
+        payload = respuesta.json()
+
+        if str(payload.get("code")) != "0":
+            return None
+
+        datos = payload.get("data")
+
+        if not isinstance(datos, list):
+            return None
+
+        velas = []
+
+        for item in datos:
+            try:
+                v = {
+                    "time": int(item["time"]),
+                    "open": float(item["open"]),
+                    "high": float(item["high"]),
+                    "low": float(item["low"]),
+                    "close": float(item["close"]),
+                    "quoteVol": float(item["quoteVol"])
+                }
+
+                if (
+                    v["high"] >= v["low"]
+                    and v["quoteVol"] >= 0
+                ):
+                    velas.append(v)
+
+            except (KeyError, TypeError, ValueError):
+                continue
+
+        velas.sort(key=lambda x: x["time"])
+
+        minuto_actual = int(time.time() // 60 * 60 * 1000)
+
+        # Excluir siempre la vela que todavía está abierta.
+        velas = [
+            v for v in velas
+            if v["time"] + 60000 <= minuto_actual
+        ]
+
+        velas = velas[-PRESION_VELAS:]
+
+        if len(velas) < PRESION_VELAS:
+            return None
+
+        # Dos bloques: 15 minutos anteriores y 15 recientes.
+        bloque_anterior = velas[:15]
+        bloque_reciente = velas[15:]
+
+        compra_ant, venta_ant, serie_ant = (
+            calcular_balance_presion(bloque_anterior)
+        )
+
+        compra_rec, venta_rec, serie_rec = (
+            calcular_balance_presion(bloque_reciente)
+        )
+
+        serie_completa = serie_ant + serie_rec
+
+        # MACD estimado sobre las 30 velas.
+        rapida = ema_presion(serie_completa, 5)
+        lenta = ema_presion(serie_completa, 13)
+
+        macd = [
+            a - b for a, b in zip(rapida, lenta)
+        ]
+
+        senal = ema_presion(macd, 4)
+
+        valor_macd = macd[-1]
+        valor_senal = senal[-1]
+        histograma = valor_macd - valor_senal
+
+        promedio = (
+            sum(abs(x) for x in serie_completa)
+            / len(serie_completa)
+        )
+
+        umbral = max(0.02, promedio * 0.10)
+
+        if valor_macd > umbral:
+            direccion = "COMPRADORA"
+        elif valor_macd < -umbral:
+            direccion = "VENDEDORA"
+        else:
+            direccion = "NEUTRAL"
+
+        if histograma > umbral:
+            aceleracion = "HACIA COMPRADORES"
+        elif histograma < -umbral:
+            aceleracion = "HACIA VENDEDORES"
+        else:
+            aceleracion = "SIN ACELERACION CLARA"
+
+        # Evolución del balance comprador-vendedor.
+        balance_anterior = compra_ant - venta_ant
+        balance_reciente = compra_rec - venta_rec
+
+        cambio_presion = balance_reciente - balance_anterior
+
+        if cambio_presion >= 10:
+            evolucion = "AUMENTA PRESION COMPRADORA"
+        elif cambio_presion <= -10:
+            evolucion = "AUMENTA PRESION VENDEDORA"
+        else:
+            evolucion = "PRESION SIN CAMBIO SIGNIFICATIVO"
+
+        # Confirmación informativa según el lado de la señal.
+        direccion_ok = (
+            (lado == "LONG" and direccion == "COMPRADORA")
+            or
+            (lado == "SHORT" and direccion == "VENDEDORA")
+        )
+
+        aceleracion_ok = (
+            (lado == "LONG" and aceleracion == "HACIA COMPRADORES")
+            or
+            (lado == "SHORT" and aceleracion == "HACIA VENDEDORES")
+        )
+
+        direccion_contraria = (
+            (lado == "LONG" and direccion == "VENDEDORA")
+            or
+            (lado == "SHORT" and direccion == "COMPRADORA")
+        )
+
+        aceleracion_contraria = (
+            (lado == "LONG" and aceleracion == "HACIA VENDEDORES")
+            or
+            (lado == "SHORT" and aceleracion == "HACIA COMPRADORES")
+        )
+
+        if direccion_ok and aceleracion_ok:
+            confirmacion = "CONFIRMACION FUERTE"
+        elif direccion_ok or aceleracion_ok:
+            confirmacion = "CONFIRMACION MODERADA"
+        elif direccion_contraria and aceleracion_contraria:
+            confirmacion = "PRESION CONTRARIA"
+        else:
+            confirmacion = "MIXTA / SIN CONFIRMACION"
+
+        if venta_rec >= 65:
+            dominio = "VENDEDORA FUERTE"
+        elif venta_rec >= 55:
+            dominio = "VENDEDORA MODERADA"
+        elif compra_rec >= 65:
+            dominio = "COMPRADORA FUERTE"
+        elif compra_rec >= 55:
+            dominio = "COMPRADORA MODERADA"
+        else:
+            dominio = "EQUILIBRADA"
+
+        return {
+            "buy_previous": compra_ant,
+            "sell_previous": venta_ant,
+            "buy_recent": compra_rec,
+            "sell_recent": venta_rec,
+            "pressure_change": cambio_presion,
+            "evolution": evolucion,
+            "macd": valor_macd,
+            "signal": valor_senal,
+            "histogram": histograma,
+            "direction": direccion,
+            "acceleration": aceleracion,
+            "dominance": dominio,
+            "confirmation": confirmacion
+        }
+
+    except Exception as error:
+        logging.warning(
+            "No se pudo calcular presión para %s: %s",
+            simbolo,
+            error
+        )
+        return None
 
 
 # ============================================================
@@ -734,8 +995,25 @@ def analizar_simbolo(mercado):
         if riesgo / precio > 0.08:
             return None
 
-        # Identificador de la vela cerrada que confirmó.
+        # Identificador de la vela que confirmó.
         candle_id = str(int(vela["time"]))
+
+        # ORO GIRO: analizar solamente velas cerradas.
+        ahora_ms = int(time.time() * 1000)
+
+        m15_cerradas = m15[
+            m15["time"] + 15 * 60 * 1000 <= ahora_ms
+        ].reset_index(drop=True)
+
+        h1_cerradas = h1[
+            h1["time"] + 60 * 60 * 1000 <= ahora_ms
+        ].reset_index(drop=True)
+
+        oro_giro = analizar_giro_tendencia(
+            m15_cerradas,
+            h1_cerradas,
+            lado
+        )
 
         return {
             "symbol": simbolo,
@@ -762,7 +1040,8 @@ def analizar_simbolo(mercado):
             "adx": 0.0,
             "range24": mercado["range24"],
             "volume24": mercado["volume24"],
-            "evidence": evidencias
+            "evidence": evidencias,
+            "oro_giro": oro_giro
         }
 
     except Exception as error:
@@ -786,13 +1065,58 @@ def crear_mensaje(s):
     )
 
     evidencia = "\n".join(
-        "• " + html.escape(x)
+        "• " + html.escape(str(x))
         for x in s["evidence"]
     )
 
     hora = datetime.now(ZONA_HORARIA).strftime(
         "%d/%m/%Y %H:%M:%S"
     )
+
+    # PRESION ESTIMADA
+    presion = s.get("pressure")
+
+    if presion:
+        presion_texto = (
+            f"Bloque anterior (15m): Compras {presion['buy_previous']:.1f}% | Ventas {presion['sell_previous']:.1f}%\n"
+            f"Bloque reciente (15m): Compras {presion['buy_recent']:.1f}% | Ventas {presion['sell_recent']:.1f}%\n"
+            f"Evolución: {presion['evolution']}\n"
+            f"Cambio de presión: {presion['pressure_change']:+.1f} puntos\n"
+            f"Dominancia reciente: {presion['dominance']}\n"
+            f"MACD: {presion['macd']:+.4f} | Señal: {presion['signal']:+.4f}\n"
+            f"Histograma: {presion['histogram']:+.4f}\n"
+            f"Dirección: {presion['direction']}\n"
+            f"Aceleración: {presion['acceleration']}\n"
+            f"Resultado: {presion['confirmation']}"
+        )
+    else:
+        presion_texto = (
+            "Datos de presión no disponibles en este ciclo"
+        )
+
+    # ORO: GIRO Y CONTINUACION DE TENDENCIA
+    oro = s.get("oro_giro") or {}
+
+    if oro:
+        detalles_oro = ", ".join(
+            str(x) for x in oro.get("details", [])
+        )
+
+        oro_texto = (
+            f"Diagnóstico: {html.escape(str(oro.get('label', 'No disponible')))}\n"
+            f"Puntuación informativa: {oro.get('score', 0)}/100\n"
+            f"CHoCH: {'SÍ' if oro.get('choch') else 'NO'} | "
+            f"BOS: {'SÍ' if oro.get('bos') else 'NO'}\n"
+            f"Retesteo: {'SÍ' if oro.get('retest') else 'NO'} | "
+            f"Barrido: {'SÍ' if oro.get('sweep') else 'NO'}\n"
+            f"Volumen: {'SÍ' if oro.get('volume') else 'NO'}\n"
+            f"DI+: {oro.get('di_plus', 0):.2f} | "
+            f"DI-: {oro.get('di_minus', 0):.2f} | "
+            f"ADX: {oro.get('adx', 0):.2f}\n"
+            f"Detalles: {html.escape(detalles_oro or 'Sin detalles')}"
+        )
+    else:
+        oro_texto = "Diagnóstico ORO no disponible"
 
     return (
         f"{color} <b>{s['side']} · "
@@ -826,6 +1150,14 @@ def crear_mensaje(s):
         f"Volumen 24H: {s['volume24']:,.0f} USDT\n"
         f"RSI 15M: {s['rsi']:.1f}\n"
         f"EMA20 15M: {s['ema20']:.8g}\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"<b>PRESIÓN ESTIMADA · 30M (1M)</b>\n"
+        f"{presion_texto}\n"
+        f"<i>Estimación OHLCV; no es delta real y no modifica la señal.</i>\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"<b>ORO · GIRO DE TENDENCIA</b>\n"
+        f"{oro_texto}\n"
+        f"<i>Diagnóstico informativo; no modifica la estrategia ni la puntuación V7.</i>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"<b>¿POR QUÉ APARECE?</b>\n"
         f"{evidencia}\n"
@@ -885,6 +1217,12 @@ def main():
 
         if estado.get(clave) == señal["candle_id"]:
             continue
+
+        # Añade contexto; no filtra ni modifica la señal original.
+        señal["pressure"] = analizar_presion_rapida(
+            simbolo,
+            señal["side"]
+        )
 
         mensaje = crear_mensaje(señal)
 
