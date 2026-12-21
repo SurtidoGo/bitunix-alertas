@@ -1,4 +1,3 @@
-
 import os
 import json
 import time
@@ -996,10 +995,10 @@ def analizar_simbolo(mercado):
         if riesgo / precio > 0.08:
             return None
 
-        # Identificador de la vela cerrada que confirmó.
+        # Identificador de la vela que confirmó.
         candle_id = str(int(vela["time"]))
 
-                # ORO GIRO: analizar solamente velas cerradas
+        # ORO GIRO: analizar solamente velas cerradas.
         ahora_ms = int(time.time() * 1000)
 
         m15_cerradas = m15[
@@ -1066,7 +1065,7 @@ def crear_mensaje(s):
     )
 
     evidencia = "\n".join(
-        "• " + html.escape(x)
+        "• " + html.escape(str(x))
         for x in s["evidence"]
     )
 
@@ -1074,7 +1073,9 @@ def crear_mensaje(s):
         "%d/%m/%Y %H:%M:%S"
     )
 
+    # PRESION ESTIMADA
     presion = s.get("pressure")
+
     if presion:
         presion_texto = (
             f"Bloque anterior (15m): Compras {presion['buy_previous']:.1f}% | Ventas {presion['sell_previous']:.1f}%\n"
@@ -1089,23 +1090,30 @@ def crear_mensaje(s):
             f"Resultado: {presion['confirmation']}"
         )
     else:
-        presion_texto = "Datos de presión no disponibles en este ciclo"
-        
-        oro = s.get("oro_giro", {})
+        presion_texto = (
+            "Datos de presión no disponibles en este ciclo"
+        )
+
+    # ORO: GIRO Y CONTINUACION DE TENDENCIA
+    oro = s.get("oro_giro") or {}
 
     if oro:
+        detalles_oro = ", ".join(
+            str(x) for x in oro.get("details", [])
+        )
+
         oro_texto = (
-            f"Diagnóstico: {oro['label']}\n"
-            f"Puntuación informativa: {oro['score']}/100\n"
-            f"CHoCH: {'SÍ' if oro['choch'] else 'NO'} | "
-            f"BOS: {'SÍ' if oro['bos'] else 'NO'}\n"
-            f"Retesteo: {'SÍ' if oro['retest'] else 'NO'} | "
-            f"Barrido: {'SÍ' if oro['sweep'] else 'NO'}\n"
-            f"Volumen: {'SÍ' if oro['volume'] else 'NO'}\n"
-            f"DI+: {oro['di_plus']:.2f} | "
-            f"DI-: {oro['di_minus']:.2f} | "
-            f"ADX: {oro['adx']:.2f}\n"
-            f"Detalles: {', '.join(oro['details']) or 'Sin detalles'}"
+            f"Diagnóstico: {html.escape(str(oro.get('label', 'No disponible')))}\n"
+            f"Puntuación informativa: {oro.get('score', 0)}/100\n"
+            f"CHoCH: {'SÍ' if oro.get('choch') else 'NO'} | "
+            f"BOS: {'SÍ' if oro.get('bos') else 'NO'}\n"
+            f"Retesteo: {'SÍ' if oro.get('retest') else 'NO'} | "
+            f"Barrido: {'SÍ' if oro.get('sweep') else 'NO'}\n"
+            f"Volumen: {'SÍ' if oro.get('volume') else 'NO'}\n"
+            f"DI+: {oro.get('di_plus', 0):.2f} | "
+            f"DI-: {oro.get('di_minus', 0):.2f} | "
+            f"ADX: {oro.get('adx', 0):.2f}\n"
+            f"Detalles: {html.escape(detalles_oro or 'Sin detalles')}"
         )
     else:
         oro_texto = "Diagnóstico ORO no disponible"
@@ -1146,6 +1154,10 @@ def crear_mensaje(s):
         f"<b>PRESIÓN ESTIMADA · 30M (1M)</b>\n"
         f"{presion_texto}\n"
         f"<i>Estimación OHLCV; no es delta real y no modifica la señal.</i>\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"<b>ORO · GIRO DE TENDENCIA</b>\n"
+        f"{oro_texto}\n"
+        f"<i>Diagnóstico informativo; no modifica la estrategia ni la puntuación V7.</i>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"<b>¿POR QUÉ APARECE?</b>\n"
         f"{evidencia}\n"
@@ -1207,7 +1219,10 @@ def main():
             continue
 
         # Añade contexto; no filtra ni modifica la señal original.
-        señal["pressure"] = analizar_presion_rapida(simbolo, señal["side"])
+        señal["pressure"] = analizar_presion_rapida(
+            simbolo,
+            señal["side"]
+        )
 
         mensaje = crear_mensaje(señal)
 
