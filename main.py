@@ -1090,7 +1090,7 @@ def crear_mensaje(s):
         )
     else:
         presion_texto = "Datos de presión no disponibles en este ciclo"
-
+        
         oro = s.get("oro_giro", {})
 
     if oro:
