@@ -1091,6 +1091,25 @@ def crear_mensaje(s):
     else:
         presion_texto = "Datos de presión no disponibles en este ciclo"
 
+        oro = s.get("oro_giro", {})
+
+    if oro:
+        oro_texto = (
+            f"Diagnóstico: {oro['label']}\n"
+            f"Puntuación informativa: {oro['score']}/100\n"
+            f"CHoCH: {'SÍ' if oro['choch'] else 'NO'} | "
+            f"BOS: {'SÍ' if oro['bos'] else 'NO'}\n"
+            f"Retesteo: {'SÍ' if oro['retest'] else 'NO'} | "
+            f"Barrido: {'SÍ' if oro['sweep'] else 'NO'}\n"
+            f"Volumen: {'SÍ' if oro['volume'] else 'NO'}\n"
+            f"DI+: {oro['di_plus']:.2f} | "
+            f"DI-: {oro['di_minus']:.2f} | "
+            f"ADX: {oro['adx']:.2f}\n"
+            f"Detalles: {', '.join(oro['details']) or 'Sin detalles'}"
+        )
+    else:
+        oro_texto = "Diagnóstico ORO no disponible"
+
     return (
         f"{color} <b>{s['side']} · "
         f"{html.escape(s['symbol'])}</b>\n"
