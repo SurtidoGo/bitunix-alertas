@@ -12,6 +12,8 @@ import requests
 import pandas as pd
 import numpy as np
 
+from oro_giro import analizar_giro_tendencia
+
 
 # ============================================================
 # BITUNIX SCANNER V7
