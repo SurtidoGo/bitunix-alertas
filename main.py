@@ -1041,7 +1041,8 @@ def analizar_simbolo(mercado):
             "adx": 0.0,
             "range24": mercado["range24"],
             "volume24": mercado["volume24"],
-            "evidence": evidencias
+            "evidence": evidencias,
+            "oro_giro": oro_giro
         }
 
     except Exception as error:
