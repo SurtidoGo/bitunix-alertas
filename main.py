@@ -999,6 +999,23 @@ def analizar_simbolo(mercado):
         # Identificador de la vela cerrada que confirmó.
         candle_id = str(int(vela["time"]))
 
+                # ORO GIRO: analizar solamente velas cerradas
+        ahora_ms = int(time.time() * 1000)
+
+        m15_cerradas = m15[
+            m15["time"] + 15 * 60 * 1000 <= ahora_ms
+        ].reset_index(drop=True)
+
+        h1_cerradas = h1[
+            h1["time"] + 60 * 60 * 1000 <= ahora_ms
+        ].reset_index(drop=True)
+
+        oro_giro = analizar_giro_tendencia(
+            m15_cerradas,
+            h1_cerradas,
+            lado
+        )
+
         return {
             "symbol": simbolo,
             "side": lado,
