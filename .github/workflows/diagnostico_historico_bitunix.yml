@@ -1,0 +1,35 @@
+name: Diagnostico historico Bitunix
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: 'Fecha inicial UTC (YYYY-MM-DD)'
+        required: true
+        default: '2026-12-17'
+
+permissions:
+  contents: read
+
+jobs:
+  descargar-historico:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Descargar y reconstruir velas
+        run: python diagnostico_historico_bitunix.py --start-date "${{ inputs.start_date }}"
+      - name: Guardar resultados
+        uses: actions/upload-artifact@v4
+        with:
+          name: historico-bitunix-21-23-diciembre
+          path: |
+            velas_historicas_bitunix.csv
+            eventos_reconstruidos.csv
+            resumen_descarga.txt
+          retention-days: 14
