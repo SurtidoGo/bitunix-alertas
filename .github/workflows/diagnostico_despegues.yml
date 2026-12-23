@@ -1,0 +1,31 @@
+name: Diagnostico despegues Bitunix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostico:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Ejecutar diagnostico de solo lectura
+        run: python diagnostico_despegues.py
+
+      - name: Guardar CSV
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostico-despegues-bitunix
+          path: diagnostico_despegues.csv
+          if-no-files-found: warn
+          retention-days: 14
