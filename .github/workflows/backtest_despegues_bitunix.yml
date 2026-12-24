@@ -1,0 +1,25 @@
+name: Backtest despegues Bitunix
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Instalar dependencias
+        run: python -m pip install --upgrade pip pandas numpy
+      - name: Ejecutar backtest causal
+        run: python backtest_despegues_bitunix.py --input datos/velas_historicas_bitunix.csv --outdir resultados_backtest
+      - name: Guardar resultados
+        uses: actions/upload-artifact@v4
+        with:
+          name: backtest-despegues-bitunix
+          path: resultados_backtest/
+          retention-days: 14
