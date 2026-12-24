@@ -1,0 +1,44 @@
+name: Comparacion expansiones vs controles Bitunix
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Dias de historico 15m (recomendado 30)"
+        required: true
+        default: "30"
+      min_quote_vol:
+        description: "Volumen 24h minimo USDT (0 incluye todos los contratos del universo)"
+        required: true
+        default: "0"
+      max_symbols:
+        description: "Limite de contratos para prueba (0 = todos)"
+        required: true
+        default: "0"
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias
+        run: pip install requests pandas numpy
+      - name: Ejecutar comparacion
+        env:
+          DAYS: ${{ inputs.days }}
+          MIN_QUOTEVOL: ${{ inputs.min_quote_vol }}
+          MAX_SYMBOLS: ${{ inputs.max_symbols }}
+        run: |
+          python comparacion_expansiones_controles.py
+      - name: Guardar resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: comparacion-expansiones-controles-bitunix
+          path: resultados_fase2/
+          if-no-files-found: warn
+          retention-days: 14
