@@ -1,0 +1,64 @@
+name: Fase 8 auditoria etiquetas Bitunix
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Dias de historico (recomendado 30)
+        required: true
+        default: "30"
+        type: string
+      min_quote_vol:
+        description: Volumen 24h minimo USDT (0 incluye contratos OPEN)
+        required: true
+        default: "0"
+        type: string
+      max_symbols:
+        description: Limite de contratos (0 = todos)
+        required: true
+        default: "0"
+        type: string
+      max_candidates:
+        description: Maximo de candidatos auditados
+        required: true
+        default: "1200"
+        type: string
+      window_min:
+        description: Horizonte futuro en minutos
+        required: true
+        default: "90"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests numpy pandas
+      - name: Ejecutar auditoria independiente
+        env:
+          DAYS: ${{ inputs.days }}
+          MIN_QUOTEVOL: ${{ inputs.min_quote_vol }}
+          MAX_SYMBOLS: ${{ inputs.max_symbols }}
+          MAX_CANDIDATES: ${{ inputs.max_candidates }}
+          WINDOW_MIN: ${{ inputs.window_min }}
+        run: python fase8_auditoria_etiquetas.py
+      - name: Guardar resultados
+        uses: actions/upload-artifact@v4
+        with:
+          name: fase8-auditoria-etiquetas-bitunix
+          path: resultados_fase8/
+          if-no-files-found: error
+          retention-days: 30
