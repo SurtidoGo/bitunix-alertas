@@ -1,0 +1,44 @@
+name: Fase 6 descubrimiento de patrones Bitunix
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Dias de historico
+        required: true
+        default: '30'
+      min_quote_vol:
+        description: Volumen 24h minimo USDT (0 = todos)
+        required: true
+        default: '0'
+      max_symbols:
+        description: Limite contratos (0 = todos)
+        required: true
+        default: '0'
+      max_candidates:
+        description: Maximo ventanas 1m a procesar
+        required: true
+        default: '500'
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install requests numpy pandas
+      - name: Run Phase 6
+        env:
+          DAYS: ${{ inputs.days }}
+          MIN_QUOTEVOL: ${{ inputs.min_quote_vol }}
+          MAX_SYMBOLS: ${{ inputs.max_symbols }}
+          MAX_CANDIDATES: ${{ inputs.max_candidates }}
+        run: python fase6_descubrimiento_patrones.py
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: fase6-descubrimiento-patrones-bitunix
+          path: resultados_fase6/
+          retention-days: 14
