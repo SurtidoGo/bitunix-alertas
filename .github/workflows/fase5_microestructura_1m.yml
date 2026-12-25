@@ -1,0 +1,53 @@
+name: Fase 5 microestructura 1m Bitunix
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Dias de historico 15m
+        required: true
+        default: '30'
+        type: string
+      min_quote_vol:
+        description: Volumen 24h minimo USDT (0 = todos)
+        required: true
+        default: '0'
+        type: string
+      max_symbols:
+        description: Limite de contratos (0 = todos)
+        required: true
+        default: '0'
+        type: string
+      max_candidates:
+        description: Maximo global de ventanas 1m (controla llamadas API)
+        required: true
+        default: '500'
+        type: string
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install requests numpy pandas
+      - name: Run Phase 5
+        env:
+          DAYS: ${{ inputs.days }}
+          MIN_QUOTEVOL: ${{ inputs.min_quote_vol }}
+          MAX_SYMBOLS: ${{ inputs.max_symbols }}
+          MAX_CANDIDATES: ${{ inputs.max_candidates }}
+          MAX_PER_SYMBOL: '3'
+          WINDOW_MIN: '90'
+        run: python fase5_microestructura_1m.py
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: fase5-microestructura-1m-bitunix
+          path: resultados_fase5/
+          if-no-files-found: error
+          retention-days: 14
