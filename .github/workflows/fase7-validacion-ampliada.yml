@@ -1,0 +1,57 @@
+name: Fase 7 validacion ampliada Bitunix
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Dias de historico (30 recomendado; 60 si la API lo permite)
+        required: true
+        default: "30"
+        type: choice
+        options: ["30", "60"]
+      min_quote_vol:
+        description: Volumen minimo 24h USDT (0 incluye todos)
+        required: true
+        default: "0"
+        type: string
+      max_symbols:
+        description: Limite de contratos (0 = todos)
+        required: true
+        default: "0"
+        type: string
+      max_candidates:
+        description: Maximo de candidatos 1m a procesar
+        required: true
+        default: "1200"
+        type: choice
+        options: ["600", "1200", "1800"]
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias
+        run: pip install requests numpy pandas
+      - name: Ejecutar fase 7
+        env:
+          DAYS: ${{ inputs.days }}
+          MIN_QUOTEVOL: ${{ inputs.min_quote_vol }}
+          MAX_SYMBOLS: ${{ inputs.max_symbols }}
+          MAX_CANDIDATES: ${{ inputs.max_candidates }}
+          MAX_PER_SYMBOL: "2"
+          WINDOW_MIN: "90"
+          PAUSE: "0.12"
+        run: python fase7_validacion_ampliada.py
+      - name: Guardar resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fase7-validacion-ampliada-bitunix
+          path: resultados_fase7/
+          if-no-files-found: warn
+          retention-days: 30
