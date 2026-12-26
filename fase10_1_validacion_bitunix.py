@@ -236,7 +236,7 @@ def main():
             "tp_first_pct":np.average(g.tp_first_pct,weights=g.samples),
             "sl_first_pct":np.average(g.sl_first_pct,weights=g.samples),
             "ambiguous_pct":np.average(g.ambiguous_pct,weights=g.samples),
-            "mean_bars_to_target":np.average(g.mean_bars_to_target.fillna(0),weights=g.samples)
+            "mean_bars_to_target":(np.average(g.loc[g.mean_bars_to_target.notna(),"mean_bars_to_target"],weights=g.loc[g.mean_bars_to_target.notna(),"samples"]) if g.mean_bars_to_target.notna().any() else np.nan)
         }),include_groups=False).reset_index()
         agg.to_csv(OUT/"metricas_por_split.csv",index=False)
         detail.to_csv(OUT/"metricas_por_contrato.csv",index=False)
