@@ -1,10 +1,12 @@
-# V10.1.1 — procesamiento incremental
+# V10.1.2 — validación corregida, solo cripto
 
-Corrección de rendimiento de V10.1. El script procesa un contrato a la vez, guarda checkpoint CSV por contrato y actualiza resúmenes cada 10 contratos. Los CSV por contrato se escriben durante el proceso. GitHub Actions usa máquinas temporales; los checkpoints solo se conservan si el paso de subida de artefactos alcanza a ejecutarse.
+Corrección de rendimiento de V10.1. El script procesa un contrato a la vez, guarda checkpoint CSV por contrato y actualiza resúmenes cada 10 contratos. Los CSV por contrato se escriben durante el proceso, en una caché nueva para evitar reutilizar cálculos antiguos. GitHub Actions usa máquinas temporales; los checkpoints solo se conservan si el paso de subida de artefactos alcanza a ejecutarse.
 
 Ejecutar desde Actions → Escaner de validacion V10.1 Bitunix → Run workflow.
 Valores iniciales: days=60, min_quote_vol=0, max_symbols=0, sl_pct=2.0.
 
+SHORT MFE/MAE corregidos. Se excluyen materias primas identificables (oro, plata, petróleo, gas, cobre). Las métricas usan decisiones no solapadas: cada 4 velas para 1h y cada 16 para 4h.
+
 Las salidas son métricas agregadas por contrato y split, no millones de filas individuales. Las tasas y medias se agregan ponderadas por número de muestras; las medianas se etiquetan como macro (mediana de medianas por símbolo).
 
-Solo contratos OPEN actuales, OHLCV 15m, sin histórico de trades/orderbook/OI/liquidaciones, sin costes de ejecución. No demuestra rentabilidad. No opera, no manda Telegram y no modifica V7/V10.
+Solo contratos cripto OPEN actuales, sin materias primas identificables, OHLCV 15m, sin histórico de trades/orderbook/OI/liquidaciones, sin costes de ejecución. No demuestra rentabilidad. No opera, no manda Telegram y no modifica V7/V10.
