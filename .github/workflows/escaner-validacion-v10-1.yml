@@ -35,13 +35,13 @@ jobs:
           python-version: "3.11"
       - name: Dependencias
         run: pip install requests pandas numpy
-      - name: Ejecutar V10.1.1 incremental
+      - name: Ejecutar V10.1.2 corregida
         run: |
           python fase10_1_validacion_bitunix.py --days "${{ inputs.days }}" --min_quote_vol "${{ inputs.min_quote_vol }}" --max_symbols "${{ inputs.max_symbols }}" --sl_pct "${{ inputs.sl_pct }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: validacion-v10-1-bitunix
+          name: validacion-v10-1-2-bitunix
           path: v10_1_resultados/
           if-no-files-found: error
           retention-days: 30
