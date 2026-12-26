@@ -1,107 +1,259 @@
 #!/usr/bin/env python3
-"""V10.1: evaluación retrospectiva sin selección por resultado. Solo investigación."""
-import argparse,time
+"""V10.1.1 — procesamiento por contrato y agregación incremental. Solo investigación."""
+import argparse, time
 from pathlib import Path
-from datetime import datetime,timezone
-import numpy as np,pandas as pd,requests
-BASE="https://fapi.bitunix.com"; OUT=Path("v10_1_resultados"); STEP=900000
-S=requests.Session(); S.headers["User-Agent"]="Bitunix-V10.1-Research/1.1"
-def api(path,params=None):
- for n in range(6):
-  try:
-   r=S.get(BASE+path,params=params or {},timeout=30)
-   if r.status_code==429 or r.status_code>=500: time.sleep(min(30,2**n)); continue
-   r.raise_for_status(); j=r.json()
-   if str(j.get("code","0")) not in ("0","200"): raise RuntimeError(str(j))
-   return j.get("data")
-  except Exception:
-   if n==5: raise
-   time.sleep(min(30,2**n))
-def arr(x): return x if isinstance(x,list) else []
-def num(x,d=np.nan):
- try:return float(x)
- except:return d
-def universe(minvol,limit):
- pairs=arr(api("/api/v1/futures/market/trading_pairs")); ticks=arr(api("/api/v1/futures/market/tickers")); tm={x.get("symbol"):x for x in ticks}; out=[]
- for p in pairs:
-  s=p.get("symbol",""); t=tm.get(s,{}); q=num(t.get("quoteVol"),0)
-  if s.endswith("USDT") and str(p.get("symbolStatus",p.get("status",""))).upper()=="OPEN" and q>=minvol: out.append({"symbol":s,"base":p.get("base",""),"quoteVol24h":q})
- out.sort(key=lambda x:x["quoteVol24h"],reverse=True); return out[:limit] if limit else out
-def klines(sym,days):
- now=int(time.time()*1000)//STEP*STEP; start=now-days*86400000; cur=now; got={}
- for _ in range(3000):
-  if cur<=start: break
-  data=arr(api("/api/v1/futures/market/kline",{"symbol":sym,"interval":"15m","endTime":cur,"limit":200}))
-  if not data: break
-  ts=[]
-  for x in data:
-   try:
-    t=int(x["time"])
-    if start<=t<now:
-     ts.append(t); got[t]={"time":t,**{k:num(x.get(k),0) for k in ("open","high","low","close","quoteVol","baseVol")}}
-   except: pass
-  if not ts or min(ts)>=cur: break
-  cur=min(ts); time.sleep(.12)
- return pd.DataFrame(sorted(got.values(),key=lambda x:x["time"]))
-def features(d):
- c,h,l,o,q=(d[k] for k in ("close","high","low","open","quoteVol")); prev=c.shift()
- tr=pd.concat([h-l,(h-prev).abs(),(l-prev).abs()],axis=1).max(axis=1)
- d["atr14"]=tr.rolling(14).mean(); d["atr56"]=tr.rolling(56).mean(); d["atr_pct"]=100*d.atr14/c; d["atr_ratio"]=d.atr14/d.atr56
- d["ret15"]=100*c.pct_change(); d["ret60"]=100*c.pct_change(4); d["ret240"]=100*c.pct_change(16)
- d["base_high"]=h.shift().rolling(16).max(); d["base_low"]=l.shift().rolling(16).min(); d["base_pct"]=100*(d.base_high-d.base_low)/c
- d["vol_ratio"]=q/q.shift(1).rolling(20).median().replace(0,np.nan); d["close_location"]=(c-l)/(h-l).replace(0,np.nan)
- d["pressure_proxy"]=((np.sign(c-o)*q).rolling(4).sum()/q.rolling(4).sum().replace(0,np.nan))
- return d
-def first_touch(entry,side,fut,tp,sl):
- for k,r in enumerate(fut.itertuples(index=False),1):
-  if side=="LONG": hs=r.low<=entry*(1-sl/100); ht=r.high>=entry*(1+tp/100)
-  else: hs=r.high>=entry*(1+sl/100); ht=r.low<=entry*(1-tp/100)
-  if hs and ht:return "AMBIGUOUS_SL",k
-  if hs:return "SL",k
-  if ht:return "TP",k
- return "NONE",len(fut)
-def samples(d,sym,asset,sl):
- out=[]
- for i in range(80,len(d)-16):
-  r=d.iloc[i]
-  if not np.isfinite(r.atr_pct) or r.close<=0: continue
-  for hz in (4,16):
-   fut=d.iloc[i+1:i+1+hz]
-   if len(fut)!=hz:continue
-   for side in ("LONG","SHORT"):
-    mfe=100*(fut.high.max()/r.close-1) if side=="LONG" else 100*(1-r.close/fut.low.min())
-    mae=100*(fut.low.min()/r.close-1) if side=="LONG" else 100*(1-r.close/fut.high.max())
-    for target in (3,5,10):
-     hit=None
-     for j,b in enumerate(fut.itertuples(index=False),1):
-      if (b.high>=r.close*(1+target/100)) if side=="LONG" else (b.low<=r.close*(1-target/100)): hit=j; break
-     touch,exitbars=first_touch(float(r.close),side,fut,target,sl)
-     out.append({"symbol":sym,"asset_class":asset,"direction":side,"decision_time":int(r.time),"horizon_bars":hz,"target_pct":target,"event":int(hit is not None),"first_touch_time":int(r.time+hit*STEP) if hit else np.nan,"bars_to_target":hit if hit else np.nan,"mfe_pct":max(0,float(mfe)),"mae_pct":min(0,float(mae)),"tp_sl_result":touch,"bars_to_exit":exitbars,"atr_pct":r.atr_pct,"atr_ratio":r.atr_ratio,"base_pct":r.base_pct,"vol_ratio":r.vol_ratio,"close_location":r.close_location,"ret15":r.ret15,"ret60":r.ret60,"ret240":r.ret240,"pressure_proxy":r.pressure_proxy,"dist_base_high_atr":(r.base_high-r.close)/r.atr14 if r.atr14 else np.nan,"dist_base_low_atr":(r.close-r.base_low)/r.atr14 if r.atr14 else np.nan})
- return out
+from datetime import datetime, timezone
+import numpy as np
+import pandas as pd
+import requests
+
+BASE="https://fapi.bitunix.com"
+OUT=Path("v10_1_resultados")
+CACHE=OUT/"por_contrato"
+STEP=900_000
+SESSION=requests.Session()
+SESSION.headers["User-Agent"]="Bitunix-V10.1.1-Research/1.1"
+
+def api(path, params=None):
+    for attempt in range(7):
+        try:
+            r=SESSION.get(BASE+path, params=params or {}, timeout=35)
+            if r.status_code==429 or r.status_code>=500:
+                time.sleep(min(20, 1.5**attempt)); continue
+            r.raise_for_status()
+            obj=r.json()
+            if str(obj.get("code","0")) not in ("0","200"):
+                raise RuntimeError(f"Bitunix API {obj.get('code')}: {obj.get('msg')}")
+            return obj.get("data")
+        except Exception:
+            if attempt==6: raise
+            time.sleep(min(20, 1.5**attempt))
+    return None
+
+def as_list(x): return x if isinstance(x,list) else []
+def number(x, default=np.nan):
+    try: return float(x)
+    except (TypeError,ValueError): return default
+
+def get_universe(minvol, limit):
+    pairs=as_list(api("/api/v1/futures/market/trading_pairs"))
+    ticks=as_list(api("/api/v1/futures/market/tickers"))
+    tickmap={x.get("symbol"):x for x in ticks}
+    items=[]
+    for p in pairs:
+        symbol=p.get("symbol","")
+        tick=tickmap.get(symbol,{})
+        qvol=number(tick.get("quoteVol"),0)
+        status=str(p.get("symbolStatus",p.get("status",""))).upper()
+        if symbol.endswith("USDT") and status=="OPEN" and qvol>=minvol:
+            items.append({"symbol":symbol,"base":p.get("base",""),"quoteVol24h":qvol})
+    items.sort(key=lambda x:x["quoteVol24h"],reverse=True)
+    return items[:limit] if limit else items
+
+def download_klines(symbol, days):
+    now=(int(time.time()*1000)//STEP)*STEP
+    start=now-days*86_400_000
+    cursor=now
+    records={}
+    for _ in range(1000):
+        if cursor<=start: break
+        data=as_list(api("/api/v1/futures/market/kline",{
+            "symbol":symbol,"interval":"15m","endTime":cursor,"limit":200}))
+        if not data: break
+        page_times=[]
+        for item in data:
+            try:
+                ts=int(item["time"])
+                if start<=ts<now:
+                    page_times.append(ts)
+                    records[ts]={"time":ts, **{k:number(item.get(k),0) for k in
+                        ("open","high","low","close","quoteVol","baseVol")}}
+            except (KeyError,TypeError,ValueError):
+                continue
+        if not page_times: break
+        oldest=min(page_times)
+        if oldest>=cursor: break
+        cursor=oldest
+        time.sleep(0.035)
+    if not records: return pd.DataFrame()
+    return pd.DataFrame(sorted(records.values(),key=lambda z:z["time"])).drop_duplicates("time").reset_index(drop=True)
+
+def add_features(d):
+    c,h,l,o,q=(d[k].to_numpy(dtype=float) for k in ("close","high","low","open","quoteVol"))
+    prev=np.r_[np.nan,c[:-1]]
+    tr=np.maximum.reduce([h-l,np.abs(h-prev),np.abs(l-prev)])
+    d["atr14"]=pd.Series(tr).rolling(14).mean().to_numpy()
+    d["atr56"]=pd.Series(tr).rolling(56).mean().to_numpy()
+    d["atr_pct"]=100*d.atr14.to_numpy()/c
+    d["atr_ratio"]=d.atr14.to_numpy()/d.atr56.to_numpy()
+    d["ret15"]=100*pd.Series(c).pct_change().to_numpy()
+    d["ret60"]=100*pd.Series(c).pct_change(4).to_numpy()
+    d["ret240"]=100*pd.Series(c).pct_change(16).to_numpy()
+    d["base_high"]=pd.Series(h).shift(1).rolling(16).max().to_numpy()
+    d["base_low"]=pd.Series(l).shift(1).rolling(16).min().to_numpy()
+    d["base_pct"]=100*(d.base_high.to_numpy()-d.base_low.to_numpy())/c
+    d["vol_ratio"]=q/pd.Series(q).shift(1).rolling(20).median().replace(0,np.nan).to_numpy()
+    d["close_location"]=(c-l)/np.where(h!=l,h-l,np.nan)
+    signed=np.sign(c-o)*q
+    d["pressure_proxy"]=pd.Series(signed).rolling(4).sum().to_numpy()/np.where(pd.Series(q).rolling(4).sum().to_numpy()==0,np.nan,pd.Series(q).rolling(4).sum().to_numpy())
+    return d
+
+def first_touch_codes(highs, lows, entry, side, target, stop):
+    # Vectorized over decision timestamps; candle with both levels touched is conservatively SL.
+    n=len(entry); code=np.zeros(n,dtype=np.int8); unresolved=np.ones(n,dtype=bool)
+    for k in range(highs.shape[1]):
+        if side=="LONG":
+            hit_sl=lows[:,k] <= entry*(1-stop/100)
+            hit_tp=highs[:,k] >= entry*(1+target/100)
+        else:
+            hit_sl=highs[:,k] >= entry*(1+stop/100)
+            hit_tp=lows[:,k] <= entry*(1-target/100)
+        both=unresolved & hit_sl & hit_tp
+        sl=unresolved & hit_sl & ~hit_tp
+        tp=unresolved & hit_tp & ~hit_sl
+        code[both]=3; code[sl]=1; code[tp]=2
+        unresolved &= ~(both|sl|tp)
+    return code
+
+def symbol_summary(d, symbol, asset, sl_pct, start_ms, end_ms):
+    n=len(d)
+    if n<100: return []
+    # Every decision uses the just-closed 15m candle; future windows start on the next candle.
+    idx=np.arange(80,n-16)
+    c=d.close.to_numpy(float); h=d.high.to_numpy(float); lo=d.low.to_numpy(float)
+    valid=np.isfinite(d.atr_pct.to_numpy(float)[idx]) & (c[idx]>0)
+    idx=idx[valid]
+    if not len(idx): return []
+    future_h=np.lib.stride_tricks.sliding_window_view(h[1:],16)[idx]
+    future_l=np.lib.stride_tricks.sliding_window_view(lo[1:],16)[idx]
+    entry=c[idx]
+    times=d.time.to_numpy(np.int64)[idx]
+    # Fixed chronological calendar split, identical for every contract.
+    cut1=start_ms+int((end_ms-start_ms)*0.60)
+    cut2=start_ms+int((end_ms-start_ms)*0.80)
+    purge=16*STEP
+    split=np.where(times<cut1-purge,"TRAIN",
+          np.where((times>=cut1+purge)&(times<cut2-purge),"VALIDATION",
+          np.where(times>=cut2+purge,"TEST","PURGED")))
+    feat_names=["atr_pct","atr_ratio","base_pct","vol_ratio","close_location","ret15","ret60","ret240","pressure_proxy"]
+    feats={k:d[k].to_numpy(float)[idx] for k in feat_names}
+    rows=[]
+    for horizon in (4,16):
+        fh=future_h[:,:horizon]; fl=future_l[:,:horizon]
+        maxh=np.max(fh,axis=1); minl=np.min(fl,axis=1)
+        for side in ("LONG","SHORT"):
+            mfe=100*(maxh/entry-1) if side=="LONG" else 100*(1-entry/minl)
+            mae=100*(minl/entry-1) if side=="LONG" else 100*(1-entry/maxh)
+            mfe=np.maximum(0,mfe); mae=np.minimum(0,mae)
+            for target in (3,5,10):
+                if side=="LONG":
+                    hitmask=fh>=entry[:,None]*(1+target/100)
+                    favorable=fh
+                else:
+                    hitmask=fl<=entry[:,None]*(1-target/100)
+                    favorable=fl
+                event=hitmask.any(axis=1)
+                firstbar=np.where(event,np.argmax(hitmask,axis=1)+1,np.nan)
+                codes=first_touch_codes(fh,fl,entry,side,target,sl_pct)
+                for sp in ("TRAIN","VALIDATION","TEST"):
+                    mask=(split==sp)
+                    if not mask.any(): continue
+                    sub=mask
+                    count=int(sub.sum())
+                    ev=event[sub]
+                    row={"symbol":symbol,"asset_class":asset,"split":sp,"direction":side,
+                         "horizon_bars":horizon,"target_pct":target,"samples":count,
+                         "expansions":int(ev.sum()),"expansion_rate_pct":100*float(ev.mean()),
+                         "mean_mfe_pct":float(np.mean(mfe[sub])),"median_mfe_pct_symbol":float(np.median(mfe[sub])),
+                         "mean_mae_pct":float(np.mean(mae[sub])),"median_mae_pct_symbol":float(np.median(mae[sub])),
+                         "tp_first_pct":100*float(np.mean(codes[sub]==2)),
+                         "sl_first_pct":100*float(np.mean((codes[sub]==1)|(codes[sub]==3))),
+                         "ambiguous_pct":100*float(np.mean(codes[sub]==3)),
+                         "mean_bars_to_target":float(np.nanmean(firstbar[sub])) if np.any(np.isfinite(firstbar[sub])) else np.nan}
+                    for key,vals in feats.items():
+                        row["mean_"+key+"_events"]=float(np.nanmean(vals[sub & event])) if np.any(sub & event & np.isfinite(vals)) else np.nan
+                        row["mean_"+key+"_controls"]=float(np.nanmean(vals[sub & ~event])) if np.any(sub & ~event & np.isfinite(vals)) else np.nan
+                    rows.append(row)
+    return rows
+
 def main():
- p=argparse.ArgumentParser(); p.add_argument("--days",type=int,default=60); p.add_argument("--min_quote_vol",type=float,default=0); p.add_argument("--max_symbols",type=int,default=0); p.add_argument("--sl_pct",type=float,default=2.0); a=p.parse_args()
- OUT.mkdir(exist_ok=True); uni=universe(a.min_quote_vol,a.max_symbols)
- if not uni:raise RuntimeError("No se encontraron contratos OPEN USDT")
- pd.DataFrame(uni).to_csv(OUT/"universo.csv",index=False); allrows=[]; cov=[]; errs=[]
- for n,u in enumerate(uni,1):
-  s=u["symbol"]
-  try:
-   d=klines(s,a.days)
-   if len(d)<80:cov.append({"symbol":s,"bars15m":len(d),"status":"INSUFFICIENT"});continue
-   d=features(d); b=(u.get("base") or "").upper(); asset="COMMODITY" if any(z in b for z in ("XAU","XAG","OIL")) else "CRYPTO_OR_OTHER"
-   allrows.extend(samples(d,s,asset,a.sl_pct)); expected=a.days*96; pct=min(100,100*len(d)/max(1,expected))
-   cov.append({"symbol":s,"bars15m":len(d),"expected_bars":expected,"coverage_pct":round(pct,2),"first_time":int(d.time.min()),"last_time":int(d.time.max()),"status":"FULL" if pct>=95 else "PARTIAL"})
-  except Exception as e:errs.append({"symbol":s,"error":str(e)[:400]})
-  if n%25==0 or n==len(uni):print(f"{n}/{len(uni)} | muestras {len(allrows)} | errores {len(errs)}")
- df=pd.DataFrame(allrows)
- if not df.empty:
-  times=np.sort(df.decision_time.unique()); c1=int(times[int(.6*len(times))]); c2=int(times[int(.8*len(times))]); purge=16*STEP
-  df["split"]=np.select([df.decision_time<c1-purge,(df.decision_time>=c1+purge)&(df.decision_time<c2-purge),df.decision_time>=c2+purge],["TRAIN","VALIDATION","TEST"],default="PURGED")
-  df.to_csv(OUT/"muestras_eventos_y_controles.csv",index=False)
-  df.groupby(["split","asset_class","direction","horizon_bars","target_pct"]).agg(samples=("event","size"),expansions=("event","sum"),expansion_rate_pct=("event",lambda x:100*x.mean()),median_mfe_pct=("mfe_pct","median"),median_mae_pct=("mae_pct","median"),tp_first_pct=("tp_sl_result",lambda x:100*(x=="TP").mean()),sl_first_pct=("tp_sl_result",lambda x:100*x.isin(["SL","AMBIGUOUS_SL"]).mean()),ambiguous_pct=("tp_sl_result",lambda x:100*(x=="AMBIGUOUS_SL").mean())).reset_index().to_csv(OUT/"metricas_por_split.csv",index=False)
-  feats=["atr_pct","atr_ratio","base_pct","vol_ratio","close_location","ret15","ret60","ret240","pressure_proxy"]
-  df.groupby(["split","direction","horizon_bars","target_pct","event"])[feats].median().reset_index().to_csv(OUT/"comparacion_features_eventos_controles.csv",index=False)
- pd.DataFrame(cov).to_csv(OUT/"cobertura.csv",index=False); pd.DataFrame(errs).to_csv(OUT/"errores.csv",index=False)
- (OUT/"LEEME_RESULTADOS_V10_1.txt").write_text(f"""V10.1 UTC {datetime.now(timezone.utc).isoformat()}\nContratos: {len(uni)} | muestras: {len(df)} | errores: {len(errs)}\n\nCorrecciones: no hay top-N por MFE futuro; todos los puntos temporales se etiquetan igual; positivos y negativos reciben MFE/MAE y TP/SL; primer cruce de objetivo guardado con precisión de vela 15m; MAE <= 0 y MFE >= 0; split cronológico con purga de 4h; features calculadas al cierre de decisión.\n\nLimitaciones: solo contratos OPEN actuales (sesgo de supervivencia); OHLCV 15m no es Delta/CVD; no hay histórico reconstruible de trades/orderbook/OI/liquidaciones; TP/SL sin comisiones/spread/slippage; no demuestra rentabilidad. No opera, no manda Telegram y no modifica V7/V10.\n""",encoding="utf-8")
- print("V10.1 finalizada; no activar alertas sin validación independiente.")
-if __name__=="__main__":main()
+    p=argparse.ArgumentParser()
+    p.add_argument("--days",type=int,default=60)
+    p.add_argument("--min_quote_vol",type=float,default=0)
+    p.add_argument("--max_symbols",type=int,default=0)
+    p.add_argument("--sl_pct",type=float,default=2.0)
+    a=p.parse_args()
+    OUT.mkdir(exist_ok=True); CACHE.mkdir(exist_ok=True)
+    universe=get_universe(a.min_quote_vol,a.max_symbols)
+    if not universe: raise RuntimeError("No se encontraron contratos perpetuos OPEN USDT.")
+    pd.DataFrame(universe).to_csv(OUT/"universo.csv",index=False)
+    end_ms=(int(time.time()*1000)//STEP)*STEP
+    start_ms=end_ms-a.days*86_400_000
+    summaries=[]; coverage=[]; errors=[]; skipped=0
+    for pos,item in enumerate(universe,1):
+        symbol=item["symbol"]
+        cache_file=CACHE/(symbol.replace("/","_")+".csv")
+        if cache_file.exists():
+            try:
+                cached=pd.read_csv(cache_file)
+                if not cached.empty:
+                    summaries.extend(cached.to_dict("records")); skipped+=1
+                    continue
+            except Exception: cache_file.unlink(missing_ok=True)
+        try:
+            d=download_klines(symbol,a.days)
+            expected=a.days*96
+            pct=min(100,100*len(d)/max(1,expected))
+            status="FULL" if pct>=95 else ("PARTIAL" if len(d)>=100 else "INSUFFICIENT")
+            coverage.append({"symbol":symbol,"bars15m":len(d),"expected_bars":expected,
+                             "coverage_pct":round(pct,2),"status":status})
+            if len(d)<100: continue
+            d=add_features(d)
+            base=(item.get("base") or "").upper()
+            asset="COMMODITY" if any(z in base for z in ("XAU","XAG","OIL")) else "CRYPTO_OR_OTHER"
+            rows=symbol_summary(d,symbol,asset,a.sl_pct,start_ms,end_ms)
+            if rows:
+                pd.DataFrame(rows).to_csv(cache_file,index=False)
+                summaries.extend(rows)
+        except Exception as exc:
+            errors.append({"symbol":symbol,"error":str(exc)[:400]})
+        if pos%10==0 or pos==len(universe):
+            pd.DataFrame(summaries).to_csv(OUT/"metricas_incrementales.csv",index=False)
+            pd.DataFrame(coverage).to_csv(OUT/"cobertura.csv",index=False)
+            pd.DataFrame(errors).to_csv(OUT/"errores.csv",index=False)
+            print(f"{pos}/{len(universe)} contratos | resumenes={len(summaries)} | cacheados={skipped} | errores={len(errors)}",flush=True)
+    detail=pd.DataFrame(summaries)
+    if not detail.empty:
+        # Weighted rates/means are exact across contracts; median column is explicitly macro (median of symbol medians).
+        group=["split","asset_class","direction","horizon_bars","target_pct"]
+        agg=detail.groupby(group).apply(lambda g:pd.Series({
+            "symbols":g.symbol.nunique(),"samples":int(g.samples.sum()),"expansions":int(g.expansions.sum()),
+            "expansion_rate_pct":100*g.expansions.sum()/max(1,g.samples.sum()),
+            "mean_mfe_pct":np.average(g.mean_mfe_pct,weights=g.samples),
+            "median_mfe_pct_symbol_macro":g.median_mfe_pct_symbol.median(),
+            "mean_mae_pct":np.average(g.mean_mae_pct,weights=g.samples),
+            "median_mae_pct_symbol_macro":g.median_mae_pct_symbol.median(),
+            "tp_first_pct":np.average(g.tp_first_pct,weights=g.samples),
+            "sl_first_pct":np.average(g.sl_first_pct,weights=g.samples),
+            "ambiguous_pct":np.average(g.ambiguous_pct,weights=g.samples),
+            "mean_bars_to_target":np.average(g.mean_bars_to_target.fillna(0),weights=g.samples)
+        }),include_groups=False).reset_index()
+        agg.to_csv(OUT/"metricas_por_split.csv",index=False)
+        detail.to_csv(OUT/"metricas_por_contrato.csv",index=False)
+    pd.DataFrame(coverage).to_csv(OUT/"cobertura.csv",index=False)
+    pd.DataFrame(errors).to_csv(OUT/"errores.csv",index=False)
+    (OUT/"LEEME_RESULTADOS_V10_1_1.txt").write_text(
+      f"""V10.1.1 UTC {datetime.now(timezone.utc).isoformat()}
+Contratos universo: {len(universe)} | contratos con resumen: {detail.symbol.nunique() if not detail.empty else 0} | errores: {len(errors)}
+Procesamiento incremental por contrato; checkpoints CSV por símbolo para reanudar sin recalcular los terminados.
+No se guardan millones de filas individuales: se guardan métricas agregadas por símbolo y split.
+No hay selección de muestras por MFE futuro. Todos los puntos de decisión reciben etiquetas equivalentes.
+Primer cruce medido en velas 15m; MFE >= 0; MAE <= 0; vela ambigua TP/SL contada conservadoramente como SL.
+TRAIN/VALIDATION/TEST usan cortes cronológicos fijos con purga de 4h.
+Las medianas globales del resumen son medianas de medianas por símbolo (macro), no mediana exacta ponderada.
+Limitaciones: solo contratos OPEN actuales; OHLCV no es Delta/CVD; no reconstruye trades/orderbook/OI/liquidaciones históricos;
+sin costes de ejecución; no demuestra rentabilidad. No opera, no manda Telegram y no modifica V7/V10.
+""",encoding="utf-8")
+    print("V10.1.1 terminada.",flush=True)
+
+if __name__=="__main__": main()

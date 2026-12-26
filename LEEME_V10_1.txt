@@ -1,18 +1,10 @@
-# V10.1 — Validación corregida del escáner Bitunix
+# V10.1.1 — procesamiento incremental
 
-Corrección metodológica independiente. No sustituye ni modifica V7 ni V10.
+Corrección de rendimiento de V10.1. El script procesa un contrato a la vez, guarda checkpoint CSV por contrato y actualiza resúmenes cada 10 contratos. Si la ejecución se reinicia en el mismo workspace, puede reutilizar checkpoints existentes.
 
-## Ejecución
-GitHub → Actions → “Escaner de validacion V10.1 Bitunix” → Run workflow.
+Ejecutar desde Actions → Escaner de validacion V10.1 Bitunix → Run workflow.
 Valores iniciales: days=60, min_quote_vol=0, max_symbols=0, sl_pct=2.0.
 
-## Correcciones
-- Sin selección top-N por MFE futuro.
-- Todos los puntos temporales elegibles se etiquetan con los mismos horizontes y objetivos.
-- Se registra el primer cruce (precisión de vela 15m).
-- MFE/MAE y primer toque TP/SL también se calculan para controles negativos.
-- MAE <= 0; MFE >= 0; vela ambigua TP/SL cuenta conservadoramente como SL.
-- Split cronológico TRAIN/VALIDATION/TEST con purga de 4h.
+Las salidas son métricas agregadas por contrato y split, no millones de filas individuales. Las tasas y medias se agregan ponderadas por número de muestras; las medianas se etiquetan como macro (mediana de medianas por símbolo).
 
-## Límites
-Sólo contratos OPEN actuales; OHLCV no es Delta/CVD ni prueba actividad institucional. No reconstruye trades/order book/OI/liquidaciones históricos. Sin costes de ejecución; no demuestra rentabilidad. No opera, no envía Telegram y no modifica V7/V10.
+Solo contratos OPEN actuales, OHLCV 15m, sin histórico de trades/orderbook/OI/liquidaciones, sin costes de ejecución. No demuestra rentabilidad. No opera, no manda Telegram y no modifica V7/V10.
