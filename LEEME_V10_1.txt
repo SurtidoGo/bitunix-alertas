@@ -1,0 +1,18 @@
+# V10.1 — Validación corregida del escáner Bitunix
+
+Corrección metodológica independiente. No sustituye ni modifica V7 ni V10.
+
+## Ejecución
+GitHub → Actions → “Escaner de validacion V10.1 Bitunix” → Run workflow.
+Valores iniciales: days=60, min_quote_vol=0, max_symbols=0, sl_pct=2.0.
+
+## Correcciones
+- Sin selección top-N por MFE futuro.
+- Todos los puntos temporales elegibles se etiquetan con los mismos horizontes y objetivos.
+- Se registra el primer cruce (precisión de vela 15m).
+- MFE/MAE y primer toque TP/SL también se calculan para controles negativos.
+- MAE <= 0; MFE >= 0; vela ambigua TP/SL cuenta conservadoramente como SL.
+- Split cronológico TRAIN/VALIDATION/TEST con purga de 4h.
+
+## Límites
+Sólo contratos OPEN actuales; OHLCV no es Delta/CVD ni prueba actividad institucional. No reconstruye trades/order book/OI/liquidaciones históricos. Sin costes de ejecución; no demuestra rentabilidad. No opera, no envía Telegram y no modifica V7/V10.
