@@ -39,6 +39,7 @@ jobs:
         run: |
           python fase10_1_validacion_bitunix.py --days "${{ inputs.days }}" --min_quote_vol "${{ inputs.min_quote_vol }}" --max_symbols "${{ inputs.max_symbols }}" --sl_pct "${{ inputs.sl_pct }}"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: validacion-v10-1-bitunix
           path: v10_1_resultados/

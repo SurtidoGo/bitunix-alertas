@@ -1,6 +1,6 @@
 # V10.1.1 — procesamiento incremental
 
-Corrección de rendimiento de V10.1. El script procesa un contrato a la vez, guarda checkpoint CSV por contrato y actualiza resúmenes cada 10 contratos. Si la ejecución se reinicia en el mismo workspace, puede reutilizar checkpoints existentes.
+Corrección de rendimiento de V10.1. El script procesa un contrato a la vez, guarda checkpoint CSV por contrato y actualiza resúmenes cada 10 contratos. Los CSV por contrato se escriben durante el proceso. GitHub Actions usa máquinas temporales; los checkpoints solo se conservan si el paso de subida de artefactos alcanza a ejecutarse.
 
 Ejecutar desde Actions → Escaner de validacion V10.1 Bitunix → Run workflow.
 Valores iniciales: days=60, min_quote_vol=0, max_symbols=0, sl_pct=2.0.
