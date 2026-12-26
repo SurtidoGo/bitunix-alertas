@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V10.1.1 — procesamiento por contrato y agregación incremental. Solo investigación."""
+"""V10.1.2 — métricas corregidas, muestreo no solapado y solo cripto. Solo investigación."""
 import argparse, time
 from pathlib import Path
 from datetime import datetime, timezone
@@ -8,11 +8,11 @@ import pandas as pd
 import requests
 
 BASE="https://fapi.bitunix.com"
-OUT=Path("v10_1_resultados")
-CACHE=OUT/"por_contrato"
+OUT=Path("v10_1_2_resultados")
+CACHE=OUT/"por_contrato_v10_1_2"
 STEP=900_000
 SESSION=requests.Session()
-SESSION.headers["User-Agent"]="Bitunix-V10.1.1-Research/1.1"
+SESSION.headers["User-Agent"]="Bitunix-V10.1.2-Research/1.2"
 
 def api(path, params=None):
     for attempt in range(7):
@@ -45,8 +45,12 @@ def get_universe(minvol, limit):
         tick=tickmap.get(symbol,{})
         qvol=number(tick.get("quoteVol"),0)
         status=str(p.get("symbolStatus",p.get("status",""))).upper()
-        if symbol.endswith("USDT") and status=="OPEN" and qvol>=minvol:
-            items.append({"symbol":symbol,"base":p.get("base",""),"quoteVol24h":qvol})
+        base=str(p.get("base","")).upper()
+        commodity_tokens=("XAU","XAG","GOLD","SILVER","OIL","WTI","BRENT","CRUDE","NATGAS","NGAS","COPPER")
+        commodity_symbols=("PAXGUSDT","XAUTUSDT","XAUUSDT","XAGUSDT","XPTUSDT","XPDUSDT")
+        is_commodity=(any(token in base for token in commodity_tokens) or symbol.upper() in commodity_symbols)
+        if symbol.endswith("USDT") and status=="OPEN" and qvol>=minvol and not is_commodity:
+            items.append({"symbol":symbol,"base":base,"quoteVol24h":qvol})
     items.sort(key=lambda x:x["quoteVol24h"],reverse=True)
     return items[:limit] if limit else items
 
@@ -142,8 +146,9 @@ def symbol_summary(d, symbol, asset, sl_pct, start_ms, end_ms):
         fh=future_h[:,:horizon]; fl=future_l[:,:horizon]
         maxh=np.max(fh,axis=1); minl=np.min(fl,axis=1)
         for side in ("LONG","SHORT"):
-            mfe=100*(maxh/entry-1) if side=="LONG" else 100*(1-entry/minl)
-            mae=100*(minl/entry-1) if side=="LONG" else 100*(1-entry/maxh)
+            # Rendimiento SHORT medido simétricamente desde el precio de entrada.
+            mfe=100*(maxh/entry-1) if side=="LONG" else 100*((entry-minl)/entry)
+            mae=100*(minl/entry-1) if side=="LONG" else 100*((entry-maxh)/entry)
             mfe=np.maximum(0,mfe); mae=np.minimum(0,mae)
             for target in (3,5,10):
                 if side=="LONG":
@@ -156,14 +161,20 @@ def symbol_summary(d, symbol, asset, sl_pct, start_ms, end_ms):
                 firstbar=np.where(event,np.argmax(hitmask,axis=1)+1,np.nan)
                 codes=first_touch_codes(fh,fl,entry,side,target,sl_pct)
                 for sp in ("TRAIN","VALIDATION","TEST"):
-                    mask=(split==sp)
-                    if not mask.any(): continue
-                    sub=mask
+                    # Una decisión cada horizonte de velas por símbolo/split:
+                    # evita que las ventanas futuras se solapen entre muestras.
+                    candidates=np.flatnonzero(split==sp)
+                    if not len(candidates): continue
+                    keep=np.zeros(len(idx),dtype=bool)
+                    keep[candidates[::horizon]]=True
+                    sub=keep
                     count=int(sub.sum())
+                    if not count: continue
                     ev=event[sub]
                     row={"symbol":symbol,"asset_class":asset,"split":sp,"direction":side,
                          "horizon_bars":horizon,"target_pct":target,"samples":count,
                          "expansions":int(ev.sum()),"expansion_rate_pct":100*float(ev.mean()),
+                         "sampling":"NON_OVERLAPPING","decision_spacing_bars":horizon,
                          "mean_mfe_pct":float(np.mean(mfe[sub])),"median_mfe_pct_symbol":float(np.median(mfe[sub])),
                          "mean_mae_pct":float(np.mean(mae[sub])),"median_mae_pct_symbol":float(np.median(mae[sub])),
                          "tp_first_pct":100*float(np.mean(codes[sub]==2)),
@@ -210,7 +221,7 @@ def main():
             if len(d)<100: continue
             d=add_features(d)
             base=(item.get("base") or "").upper()
-            asset="COMMODITY" if any(z in base for z in ("XAU","XAG","OIL")) else "CRYPTO_OR_OTHER"
+            asset="CRYPTO_PERPETUAL"
             rows=symbol_summary(d,symbol,asset,a.sl_pct,start_ms,end_ms)
             if rows:
                 pd.DataFrame(rows).to_csv(cache_file,index=False)
@@ -243,17 +254,17 @@ def main():
     pd.DataFrame(coverage).to_csv(OUT/"cobertura.csv",index=False)
     pd.DataFrame(errors).to_csv(OUT/"errores.csv",index=False)
     (OUT/"LEEME_RESULTADOS_V10_1_1.txt").write_text(
-      f"""V10.1.1 UTC {datetime.now(timezone.utc).isoformat()}
+      f"""V10.1.2 UTC {datetime.now(timezone.utc).isoformat()}
 Contratos universo: {len(universe)} | contratos con resumen: {detail.symbol.nunique() if not detail.empty else 0} | errores: {len(errors)}
-Procesamiento incremental por contrato; checkpoints CSV por símbolo para reanudar sin recalcular los terminados.
-No se guardan millones de filas individuales: se guardan métricas agregadas por símbolo y split.
-No hay selección de muestras por MFE futuro. Todos los puntos de decisión reciben etiquetas equivalentes.
+Procesamiento incremental por contrato; caché nueva e independiente de V10.1.1.
+No se guardan millones de filas individuales: métricas agregadas por símbolo y split.
+No hay selección de muestras por MFE futuro. Decisiones no solapadas: cada 4 velas para 1h y cada 16 para 4h.
 Primer cruce medido en velas 15m; MFE >= 0; MAE <= 0; vela ambigua TP/SL contada conservadoramente como SL.
 TRAIN/VALIDATION/TEST usan cortes cronológicos fijos con purga de 4h.
 Las medianas globales del resumen son medianas de medianas por símbolo (macro), no mediana exacta ponderada.
-Limitaciones: solo contratos OPEN actuales; OHLCV no es Delta/CVD; no reconstruye trades/orderbook/OI/liquidaciones históricos;
+Limitaciones: solo contratos cripto OPEN actuales, excluyendo materias primas identificables; OHLCV no es Delta/CVD; no reconstruye trades/orderbook/OI/liquidaciones históricos;
 sin costes de ejecución; no demuestra rentabilidad. No opera, no manda Telegram y no modifica V7/V10.
 """,encoding="utf-8")
-    print("V10.1.1 terminada.",flush=True)
+    print("V10.1.2 terminada.",flush=True)
 
 if __name__=="__main__": main()
