@@ -1,4 +1,4 @@
-import os, time, json, logging
+import os, time, json, logging, re
 from datetime import datetime, timezone
 import requests
 import pandas as pd
@@ -12,10 +12,20 @@ MIN_QUOTE_VOL = float(os.getenv("MIN_QUOTE_VOL", "1000000"))
 HORIZON = int(os.getenv("FORWARD_BARS", "16"))
 LOOKBACK = int(os.getenv("RANGE_LOOKBACK", "20"))
 COST_PCT = float(os.getenv("FEE_ROUND_TRIP_PCT", "0.10")) + float(os.getenv("SLIPPAGE_ROUND_TRIP_PCT", "0.08"))
+BREAK_COOLDOWN = HORIZON
+RETEST_MAX_AGE = 8
 PAUSE = 0.13
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 S = requests.Session()
-S.headers.update({"User-Agent": "SurtidoGo-BreakoutResearch/1.0"})
+S.headers.update({"User-Agent": "SurtidoGo-BreakoutResearch/2.0"})
+
+# Exclusión conservadora de subyacentes que suelen representar acciones, índices o materias primas.
+NON_CRYPTO_BASES = {
+    "MSTR","TSLA","AAPL","NVDA","AMZN","GOOG","GOOGL","META","MSFT","COIN","NFLX",
+    "AMD","INTC","BABA","ORCL","PLTR","HOOD","DIS","NKE","BA","JPM","GS","SPY","QQQ",
+    "USO","GLD","SLV","XAU","XAG","WTI","BRENT","OIL","GOLD","SILVER","COPPER"
+}
+NON_CRYPTO_TEXT = re.compile(r"stock|equity|share|indice|index|commodity|commodities|metal|oil|gold|silver|tokenized|tokenised", re.I)
 
 def api(path, params=None):
     for n in range(4):
@@ -32,19 +42,47 @@ def api(path, params=None):
                 return None
             time.sleep(n + 1)
 
+def contract_is_crypto(c, symbol):
+    base = re.sub(r"USDT$", "", symbol or "")
+    if base in NON_CRYPTO_BASES:
+        return False, "base_excluida"
+    fields = []
+    for k in ("base","baseCoin","baseAsset","underlying","underlyingAsset","category","productType","assetType","symbolName","name","description"):
+        v = c.get(k)
+        if v is not None:
+            fields.append(str(v))
+    meta = " ".join(fields)
+    if NON_CRYPTO_TEXT.search(meta):
+        return False, "metadata_no_crypto"
+    # Si el contrato expone una clasificación explícita, exigir que no indique acciones/índices/commodities.
+    kind = " ".join(str(c.get(k, "")) for k in ("category","productType","assetType")).lower()
+    if any(w in kind for w in ("stock","equity","index","commodity","metal")):
+        return False, "tipo_no_crypto"
+    return True, "sin_indicio_no_crypto"
+
 def universe():
     contracts = api("/api/v1/futures/market/trading_pairs") or []
     tickers = api("/api/v1/futures/market/tickers") or []
-    opened = {x.get("symbol") for x in contracts if x.get("symbolStatus") == "OPEN" and x.get("quote") == "USDT"}
-    rows = []
+    contract_map = {x.get("symbol"): x for x in contracts if isinstance(x, dict)}
+    opened = {x.get("symbol") for x in contracts
+              if x.get("symbolStatus") == "OPEN" and x.get("quote") == "USDT"}
+    rows, excluded = [], []
     for t in tickers:
         try:
-            sym, vol, price = t.get("symbol"), float(t.get("quoteVol", 0)), float(t.get("lastPrice", 0))
-            if sym in opened and vol >= MIN_QUOTE_VOL and price > 0:
-                rows.append({"symbol": sym, "quoteVol24h": vol, "lastPrice": price})
+            sym = t.get("symbol")
+            if sym not in opened:
+                continue
+            ok, reason = contract_is_crypto(contract_map.get(sym, {}), sym)
+            if not ok:
+                excluded.append({"symbol": sym, "reason": reason})
+                continue
+            vol, price = float(t.get("quoteVol", 0)), float(t.get("lastPrice", 0))
+            if vol >= MIN_QUOTE_VOL and price > 0:
+                rows.append({"symbol": sym, "quoteVol24h": vol, "lastPrice": price,
+                             "classification": "crypto_candidate"})
         except (TypeError, ValueError):
             pass
-    return sorted(rows, key=lambda x: x["quoteVol24h"], reverse=True)[:MAX_SYMBOLS]
+    return sorted(rows, key=lambda x: x["quoteVol24h"], reverse=True)[:MAX_SYMBOLS], excluded
 
 def step_ms(interval):
     return {"15m": 900000, "1h": 3600000, "4h": 14400000}[interval]
@@ -88,7 +126,9 @@ def history(symbol, interval):
     if d.empty:
         return None
     d["time"] = d["time"].astype("int64")
-    return d
+    # Guardar únicamente velas cuyo intervalo ya terminó.
+    d = d[d.time + step <= int(time.time() * 1000)].copy()
+    return d.reset_index(drop=True) if not d.empty else None
 
 def indicators(d):
     x = d.copy()
@@ -104,22 +144,29 @@ def indicators(d):
     return x
 
 def with_context(m15, h1, h4):
+    # La señal 15m se conoce al cierre de esa vela. Solo se permite contexto 1H/4H
+    # cuya hora de cierre sea <= hora de cierre de la vela 15m evaluada.
     a = m15.sort_values("time").copy()
-    for tag, src in [("h1", h1), ("h4", h4)]:
-        q = src[["time", "ema20", "ema50"]].sort_values("time").rename(
+    a["signal_time"] = a.time + step_ms("15m")
+    for tag, src, interval in [("h1", h1, "1h"), ("h4", h4, "4h")]:
+        q = src[["time", "ema20", "ema50"]].copy()
+        q["available_time"] = q.time + step_ms(interval)
+        q = q[["available_time", "ema20", "ema50"]].sort_values("available_time").rename(
             columns={"ema20": tag+"_ema20", "ema50": tag+"_ema50"})
-        a = pd.merge_asof(a, q, on="time", direction="backward")
+        a = pd.merge_asof(a.sort_values("signal_time"), q, left_on="signal_time",
+                          right_on="available_time", direction="backward")
         a[tag+"_trend"] = np.where(a[tag+"_ema20"] > a[tag+"_ema50"], "LONG",
                             np.where(a[tag+"_ema20"] < a[tag+"_ema50"], "SHORT", "NEUTRAL"))
-    return a
+    return a.sort_values("time").reset_index(drop=True)
 
-def event_record(sym, d, i, typ, side, entry, level, atr):
+def event_record(sym, d, i, typ, side, entry, level, atr, event_group):
     r = d.iloc[i]
-    risk = max(atr * 0.8, entry * 0.0015)
+    risk = max(float(atr) * 0.8, float(entry) * 0.0015)
     comp = (d.iloc[i-5:i].high.max()-d.iloc[i-5:i].low.min()) / max(
         d.iloc[i-20:i].high.max()-d.iloc[i-20:i].low.min(), 1e-12)
     return {
-        "symbol": sym, "event_time": int(r.time), "bar_index": i, "type": typ, "side": side,
+        "symbol": sym, "event_time": int(r.signal_time), "bar_open_time": int(r.time),
+        "bar_index": i, "event_group": event_group, "type": typ, "side": side,
         "entry": float(entry), "level": float(level), "atr": float(atr),
         "stop": float(entry-risk if side=="LONG" else entry+risk),
         "risk_pct": float(risk/entry*100),
@@ -133,7 +180,9 @@ def event_record(sym, d, i, typ, side, entry, level, atr):
 
 def detect(sym, m15, h1, h4):
     d = with_context(indicators(m15), indicators(h1), indicators(h4))
-    ev, last = [], {"LONG": -99999, "SHORT": -99999}
+    ev = []
+    last_break = {(s,t):-99999 for s in ("LONG","SHORT")
+                  for t in ("BREAK_WICK_PROXY","BREAK_CONFIRMED")}
     active = {"LONG": [], "SHORT": []}
     for i in range(max(LOOKBACK, 30), len(d)-HORIZON-1):
         r = d.iloc[i]
@@ -143,41 +192,59 @@ def detect(sym, m15, h1, h4):
         prev = d.iloc[i-LOOKBACK:i]
         res, sup = float(prev.high.max()), float(prev.low.min())
         buf = max(atr*0.05, float(r.close)*0.0002)
-        for side in ("LONG", "SHORT"):
-            active[side] = [b for b in active[side] if not b.get("used", False) and i-b["bar"] <= 8]
-        # Provisional breakout proxy: wick crosses range boundary. OHLCV cannot reveal exact intrabar sequence.
-        if r.high > res+buf and i-last["LONG"] >= HORIZON:
-            ev.append(event_record(sym,d,i,"BREAK_EARLY","LONG",res+buf,res,atr))
-            active["LONG"].append({"bar":i,"level":res,"atr":atr}); last["LONG"]=i
-        if r.low < sup-buf and i-last["SHORT"] >= HORIZON:
-            ev.append(event_record(sym,d,i,"BREAK_EARLY","SHORT",sup-buf,sup,atr))
-            active["SHORT"].append({"bar":i,"level":sup,"atr":atr}); last["SHORT"]=i
-        if r.close > res+buf and r.close > r.open and i-last["LONG"] >= HORIZON:
-            ev.append(event_record(sym,d,i,"BREAK_CONFIRMED","LONG",r.close,res,atr))
-            active["LONG"].append({"bar":i,"level":res,"atr":atr}); last["LONG"]=i
-        if r.close < sup-buf and r.close < r.open and i-last["SHORT"] >= HORIZON:
-            ev.append(event_record(sym,d,i,"BREAK_CONFIRMED","SHORT",r.close,sup,atr))
-            active["SHORT"].append({"bar":i,"level":sup,"atr":atr}); last["SHORT"]=i
+        for side in ("LONG","SHORT"):
+            active[side] = [b for b in active[side] if not b["used"] and i-b["bar"] <= RETEST_MAX_AGE]
+
+        # Dos etiquetas comparables e independientes. BREAK_WICK_PROXY NO es intravela real:
+        # OHLCV solo dice que el máximo/mínimo de la vela cruzó el nivel.
+        long_wick = r.high > res+buf
+        short_wick = r.low < sup-buf
+        long_close = r.close > res+buf and r.close > r.open
+        short_close = r.close < sup-buf and r.close < r.open
+        group = f"{sym}-{int(r.signal_time)}"
+
+        if long_wick and i-last_break[("LONG","BREAK_WICK_PROXY")] >= BREAK_COOLDOWN:
+            ev.append(event_record(sym,d,i,"BREAK_WICK_PROXY","LONG",res+buf,res,atr,group))
+            last_break[("LONG","BREAK_WICK_PROXY")] = i
+        if short_wick and i-last_break[("SHORT","BREAK_WICK_PROXY")] >= BREAK_COOLDOWN:
+            ev.append(event_record(sym,d,i,"BREAK_WICK_PROXY","SHORT",sup-buf,sup,atr,group))
+            last_break[("SHORT","BREAK_WICK_PROXY")] = i
+        if long_close and i-last_break[("LONG","BREAK_CONFIRMED")] >= BREAK_COOLDOWN:
+            ev.append(event_record(sym,d,i,"BREAK_CONFIRMED","LONG",float(r.close),res,atr,group))
+            last_break[("LONG","BREAK_CONFIRMED")] = i
+        if short_close and i-last_break[("SHORT","BREAK_CONFIRMED")] >= BREAK_COOLDOWN:
+            ev.append(event_record(sym,d,i,"BREAK_CONFIRMED","SHORT",float(r.close),sup,atr,group))
+            last_break[("SHORT","BREAK_CONFIRMED")] = i
+
+        # Crear una sola referencia de ruptura para estudiar el retesteo; si hay cierre confirmado,
+        # usar ese precio/nivel, sin duplicar la estructura por las dos etiquetas de ruptura.
+        for side, broken, level in (("LONG", long_wick, res), ("SHORT", short_wick, sup)):
+            if broken and not any(b["bar"] == i for b in active[side]):
+                active[side].append({"bar":i,"level":level,"atr":float(atr),"used":False})
+
         for side in ("LONG","SHORT"):
             for br in active[side]:
-                if i <= br["bar"] or br["bar"] > i:
+                if i <= br["bar"]:
                     continue
-                level, tol = br["level"], max(br["atr"]*0.18, br["level"]*0.001)
+                level = br["level"]
+                tol = max(br["atr"]*0.18, level*0.001)
                 if side == "LONG":
                     touched = r.low <= level+tol and r.low >= level-tol
                     held = r.close > level
-                    reject = r.close > r.open and r.close_pos >= 0.60
-                    confirm = reject and r.close > d.iloc[i-1].high
+                    rejection = held and r.close > r.open and r.close_pos >= 0.60
+                    confirmed = rejection and r.close > d.iloc[i-1].high
                 else:
                     touched = r.high >= level-tol and r.high <= level+tol
                     held = r.close < level
-                    reject = r.close < r.open and r.close_pos <= 0.40
-                    confirm = reject and r.close < d.iloc[i-1].low
-                if touched and held and reject:
-                    ev.append(event_record(sym,d,i,"RETEST_CONFIRMED" if confirm else "RETEST_EARLY",
-                                            side,r.close,level,float(r.atr)))
+                    rejection = held and r.close < r.open and r.close_pos <= 0.40
+                    confirmed = rejection and r.close < d.iloc[i-1].low
+                if touched and rejection:
+                    group = f"{sym}-RT-{int(r.signal_time)}-{br['bar']}"
+                    # Ambas son reglas al cierre de 15m basadas en OHLCV. La primera es
+                    # rechazo preliminar; la segunda añade ruptura del extremo previo.
+                    typ = "RETEST_CONFIRMED" if confirmed else "RETEST_REJECTION_PROXY"
+                    ev.append(event_record(sym,d,i,typ,side,float(r.close),level,float(atr),group))
                     br["used"] = True
-                    last[side] = i
                     break
     return ev
 
@@ -185,34 +252,52 @@ def evaluate(e, d):
     i, entry, stop, side = e["bar_index"], e["entry"], e["stop"], e["side"]
     risk = abs(entry-stop)
     f = d.iloc[i+1:i+1+HORIZON]
-    if f.empty:
+    if f.empty or risk <= 0:
         return None
     z = dict(e)
-    z.update({"mfe_R":0.0,"mae_R":0.0,"outcome_0.5R":"NO_HIT","outcome_1R":"NO_HIT",
-              "minutes_to_0.5R":np.nan,"minutes_to_1R":np.nan,"bars_observed":len(f)})
-    hit05 = hit1 = stopped = False
-    for j, b in enumerate(f.itertuples(),1):
-        if side=="LONG":
-            mfe=(b.high-entry)/risk; mae=(entry-b.low)/risk
-            sl=b.low<=stop; t05=b.high>=entry+0.5*risk; t1=b.high>=entry+risk
-        else:
-            mfe=(entry-b.low)/risk; mae=(b.high-entry)/risk
-            sl=b.high>=stop; t05=b.low<=entry-0.5*risk; t1=b.low<=entry-risk
-        z["mfe_R"]=max(z["mfe_R"],mfe); z["mae_R"]=max(z["mae_R"],mae)
-        # Conservador: si TP y SL ocurren en la misma vela, asumir SL primero.
-        if sl and not stopped:
-            stopped=True
-            if not hit05: z["outcome_0.5R"]="SL_FIRST"
-            if not hit1: z["outcome_1R"]="SL_FIRST"
-        if not stopped:
-            if t05 and not hit05:
-                hit05=True; z["outcome_0.5R"]="TP_FIRST"; z["minutes_to_0.5R"]=j*15
-            if t1 and not hit1:
-                hit1=True; z["outcome_1R"]="TP_FIRST"; z["minutes_to_1R"]=j*15
-        if stopped or (hit05 and hit1):
-            break
-    z["net_0.5R_pct_if_tp"] = 0.5*z["risk_pct"]-COST_PCT
-    z["net_1R_pct_if_tp"] = z["risk_pct"]-COST_PCT
+    z.update({"mfe_R":0.0,"mae_R":0.0,"bars_observed":len(f)})
+    for target in (0.5, 1.0):
+        label = str(target).replace(".","_")
+        z[f"outcome_{label}R"] = "TIME_EXIT"
+        z[f"minutes_to_{label}R"] = np.nan
+        z[f"gross_R_{label}R"] = np.nan
+    # Medir cada objetivo de forma independiente; SL tiene prioridad si ambos niveles
+    # aparecen dentro de la misma vela OHLCV.
+    for target in (0.5, 1.0):
+        label = str(target).replace(".","_")
+        done = False
+        for j, b in enumerate(f.itertuples(),1):
+            if side == "LONG":
+                mfe = (b.high-entry)/risk
+                mae = (entry-b.low)/risk
+                sl = b.low <= stop
+                tp = b.high >= entry+target*risk
+            else:
+                mfe = (entry-b.low)/risk
+                mae = (b.high-entry)/risk
+                sl = b.high >= stop
+                tp = b.low <= entry-target*risk
+            z["mfe_R"] = max(z["mfe_R"],mfe)
+            z["mae_R"] = max(z["mae_R"],mae)
+            if sl:
+                z[f"outcome_{label}R"] = "SL_FIRST"
+                z[f"gross_R_{label}R"] = -1.0
+                done = True
+                break
+            if tp:
+                z[f"outcome_{label}R"] = "TP_FIRST"
+                z[f"minutes_to_{label}R"] = j*15
+                z[f"gross_R_{label}R"] = target
+                done = True
+                break
+        if not done:
+            last_close = float(f.iloc[-1].close)
+            gross = ((last_close-entry)/risk) if side=="LONG" else ((entry-last_close)/risk)
+            z[f"gross_R_{label}R"] = gross
+    cost_r = COST_PCT / max(float(e["risk_pct"]), 1e-12)
+    for target in (0.5, 1.0):
+        label = str(target).replace(".","_")
+        z[f"net_R_{label}R"] = z[f"gross_R_{label}R"] - cost_r
     return z
 
 def summarize(df):
@@ -220,22 +305,51 @@ def summarize(df):
     for (period,typ,side),g in df.groupby(["period","type","side"]):
         rows.append({
             "period":period,"type":typ,"side":side,"events":len(g),
-            "tp_first_0.5R_pct":(g["outcome_0.5R"]=="TP_FIRST").mean()*100,
-            "sl_first_0.5R_pct":(g["outcome_0.5R"]=="SL_FIRST").mean()*100,
-            "tp_first_1R_pct":(g["outcome_1R"]=="TP_FIRST").mean()*100,
-            "sl_first_1R_pct":(g["outcome_1R"]=="SL_FIRST").mean()*100,
+            "tp_first_0.5R_pct":(g["outcome_0_5R"]=="TP_FIRST").mean()*100,
+            "sl_first_0.5R_pct":(g["outcome_0_5R"]=="SL_FIRST").mean()*100,
+            "time_exit_0.5R_pct":(g["outcome_0_5R"]=="TIME_EXIT").mean()*100,
+            "tp_first_1R_pct":(g["outcome_1_0R"]=="TP_FIRST").mean()*100,
+            "sl_first_1R_pct":(g["outcome_1_0R"]=="SL_FIRST").mean()*100,
+            "time_exit_1R_pct":(g["outcome_1_0R"]=="TIME_EXIT").mean()*100,
+            "mean_net_R_0.5R":g["net_R_0_5R"].mean(),
+            "median_net_R_0.5R":g["net_R_0_5R"].median(),
+            "mean_net_R_1R":g["net_R_1_0R"].mean(),
+            "median_net_R_1R":g["net_R_1_0R"].median(),
             "median_mfe_R":g.mfe_R.median(),"median_mae_R":g.mae_R.median(),
-            "median_minutes_0.5R":g["minutes_to_0.5R"].median(),
-            "median_minutes_1R":g["minutes_to_1R"].median()
+            "median_minutes_0.5R":g["minutes_to_0_5R"].median(),
+            "median_minutes_1R":g["minutes_to_1_0R"].median()
         })
     return pd.DataFrame(rows)
 
+def filter_comparison(events):
+    variants=[]
+    for (period,typ,side),g in events.groupby(["period","type","side"]):
+        masks=[
+            ("base",pd.Series(True,index=g.index)),
+            ("volumen_1.5x",g.vol_ratio>=1.5),
+            ("alineacion_1h",g.h1_aligned),
+            ("alineacion_4h",g.h4_aligned),
+            ("alineacion_1h_4h",g.h1_aligned & g.h4_aligned),
+            ("compresion_previa",g.range_compression<=0.55)]
+        for label,mask in masks:
+            sub=g[mask]
+            if len(sub)>=10:
+                variants.append({"period":period,"type":typ,"side":side,"filter":label,"n":len(sub),
+                    "tp_first_0.5R_pct":(sub["outcome_0_5R"]=="TP_FIRST").mean()*100,
+                    "sl_first_0.5R_pct":(sub["outcome_0_5R"]=="SL_FIRST").mean()*100,
+                    "mean_net_R_0.5R":sub["net_R_0_5R"].mean(),
+                    "mean_net_R_1R":sub["net_R_1_0R"].mean(),
+                    "median_mfe_R":sub.mfe_R.median(),"median_mae_R":sub.mae_R.median()})
+    return pd.DataFrame(variants)
+
 def main():
     os.makedirs(OUT,exist_ok=True)
-    logging.info("Investigación %s días | máximo %s contratos",DAYS,MAX_SYMBOLS)
-    uni=universe()
-    if not uni: raise RuntimeError("No se pudo obtener universo USDT abierto.")
+    logging.info("Investigación v2 | %s días | máximo %s contratos",DAYS,MAX_SYMBOLS)
+    uni, excluded = universe()
+    if not uni:
+        raise RuntimeError("No se pudo obtener universo USDT abierto y elegible.")
     pd.DataFrame(uni).to_csv(OUT+"/universo.csv",index=False)
+    pd.DataFrame(excluded).to_csv(OUT+"/contratos_excluidos.csv",index=False)
     all_events, errors=[],[]
     for n,item in enumerate(uni,1):
         sym=item["symbol"]; logging.info("[%s/%s] %s",n,len(uni),sym)
@@ -251,49 +365,65 @@ def main():
         except Exception as exc:
             logging.exception("Fallo %s",sym); errors.append({"symbol":sym,"reason":str(exc)})
     events=pd.DataFrame(all_events)
+    split_time = None
+    purged_count = 0
     if not events.empty:
-        events=events.sort_values(["event_time","symbol"])
+        events=events.sort_values(["event_time","symbol","type"]).reset_index(drop=True)
         split_time=int(events.event_time.quantile(0.70))
-        purge_ms=HORIZON*900000
-        events=events[(events.event_time<=split_time-purge_ms) | (events.event_time>=split_time+purge_ms)].copy()
-        events["period"]=np.where(events.event_time<=split_time,"TRAIN","TEST")
+        horizon_ms=HORIZON*step_ms("15m")
+        valid_train=events.event_time+horizon_ms <= split_time
+        valid_test=events.event_time >= split_time
+        purged_count=int((~(valid_train|valid_test)).sum())
+        events=events[valid_train|valid_test].copy()
+        events["period"]=np.where(events.event_time<split_time,"TRAIN","TEST")
         events["event_datetime_utc"]=pd.to_datetime(events.event_time,unit="ms",utc=True)
         events.to_csv(OUT+"/eventos.csv",index=False)
         summarize(events).to_csv(OUT+"/resumen.csv",index=False)
-        variants=[]
-        for (period,typ,side),g in events.groupby(["period","type","side"]):
-            masks=[
-                ("base",pd.Series(True,index=g.index)),
-                ("volumen_1.5x",g.vol_ratio>=1.5),
-                ("alineacion_1h",g.h1_aligned),
-                ("alineacion_4h",g.h4_aligned),
-                ("alineacion_1h_4h",g.h1_aligned & g.h4_aligned),
-                ("compresion_previa",g.range_compression<=0.55)]
-            for label,mask in masks:
-                sub=g[mask]
-                if len(sub)>=10:
-                    variants.append({"period":period,"type":typ,"side":side,"filter":label,"n":len(sub),
-                        "tp_first_0.5R_pct":(sub["outcome_0.5R"]=="TP_FIRST").mean()*100,
-                        "sl_first_0.5R_pct":(sub["outcome_0.5R"]=="SL_FIRST").mean()*100,
-                        "median_mfe_R":sub.mfe_R.median(),"median_mae_R":sub.mae_R.median()})
-        pd.DataFrame(variants).to_csv(OUT+"/comparacion_filtros.csv",index=False)
+        filter_comparison(events).to_csv(OUT+"/comparacion_filtros.csv",index=False)
+        # Diagnóstico de dependencia: eventos que comparten vela/grupo no son observaciones independientes.
+        events.groupby(["period","event_group"]).size().reset_index(name="rows_in_group").to_csv(
+            OUT+"/grupos_eventos_solapados.csv",index=False)
     else:
-        for name in ["eventos.csv","resumen.csv","comparacion_filtros.csv"]:
+        for name in ["eventos.csv","resumen.csv","comparacion_filtros.csv","grupos_eventos_solapados.csv"]:
             pd.DataFrame().to_csv(OUT+"/"+name,index=False)
     pd.DataFrame(errors).to_csv(OUT+"/errores.csv",index=False)
     report={
-        "created_utc":datetime.now(timezone.utc).isoformat(),"days_requested":DAYS,"train_test_split":"70% TRAIN / 30% TEST por fecha de señal",
-        "max_symbols":MAX_SYMBOLS,"symbols_selected":len(uni),"events":len(all_events),
-        "errors":len(errors),"horizon_bars_15m":HORIZON,"round_trip_cost_assumption_pct":COST_PCT,
+        "engine_version":"2.0",
+        "created_utc":datetime.now(timezone.utc).isoformat(),
+        "days_requested":DAYS,
+        "timeframes":{"context":"4h","structure":"1h","signals":"15m"},
+        "train_test_split":"70% TRAIN / 30% TEST por fecha de señal; purge de eventos cuyo horizonte cruza el corte",
+        "split_time_utc":datetime.fromtimestamp(split_time/1000,timezone.utc).isoformat() if split_time else None,
+        "max_symbols":MAX_SYMBOLS,"symbols_selected":len(uni),
+        "symbols": [x["symbol"] for x in uni],
+        "excluded_contracts":len(excluded),
+        "events_after_purge":len(events) if not events.empty else 0,
+        "events_removed_by_purge":purged_count,
+        "errors":len(errors),
+        "horizon_bars_15m":HORIZON,
+        "round_trip_cost_assumption_pct":COST_PCT,
+        "definitions":{
+            "BREAK_WICK_PROXY":"máximo/mínimo de vela 15m cruza el rango previo; proxy retrospectivo, no alerta intravela real",
+            "BREAK_CONFIRMED":"cierre de vela 15m confirma fuera del rango y dirección de vela",
+            "RETEST_REJECTION_PROXY":"vela 15m toca zona y cierra rechazándola; señal preliminar al cierre, no intravela",
+            "RETEST_CONFIRMED":"rechazo del nivel más cierre que supera el extremo de la vela 15m previa"
+        },
         "limitations":[
-            "OHLCV no reconstruye secuencia intravela ni Delta/CVD real.",
-            "BREAK_EARLY es una aproximación por máximo/mínimo de vela 15m, no una observación tick a tick.",
-            "Si TP y SL aparecen en la misma vela se asume SL primero.",
-            "Universo de contratos USDT abiertos actualmente; no incorpora automáticamente contratos retirados.",
-            "No incluye funding ni costes reales individualizados; estudio retrospectivo exploratorio, no prueba rentabilidad."
-        ]}
-    with open(OUT+"/informe.json","w",encoding="utf-8") as f: json.dump(report,f,ensure_ascii=False,indent=2)
-    logging.info("TERMINADO | contratos=%s eventos=%s errores=%s",len(uni),len(all_events),len(errors))
+            "OHLCV no reconstruye secuencia intravela, tick exacto, Delta/CVD ni flujo institucional.",
+            "No existen señales intravela históricas reales en este backtest; BREAK_WICK_PROXY y RETEST_REJECTION_PROXY son aproximaciones etiquetadas.",
+            "Los objetivos se evalúan con velas futuras de 15m; si TP y SL ocurren en la misma vela se asume SL primero.",
+            "El precio de entrada proxy para ruptura por mecha se supone en el nivel; no garantiza que ese precio fuese ejecutable.",
+            "Universo de contratos USDT abiertos actualmente; contratos retirados no se reconstruyen.",
+            "Filtro de clasificación excluye símbolos/metadata conocidos como acciones, índices y materias primas, pero no puede garantizar clasificación perfecta si Bitunix no publica metadatos completos.",
+            "Coste round-trip es supuesto configurable; no incluye funding ni costes individualizados por contrato.",
+            "Eventos con mismo grupo o ventanas solapadas no son observaciones independientes; consultar grupos_eventos_solapados.csv.",
+            "Resultados retrospectivos exploratorios; no prueban rentabilidad ni deben usarse como señal operativa sin validación adicional."
+        ]
+    }
+    with open(OUT+"/informe.json","w",encoding="utf-8") as f:
+        json.dump(report,f,ensure_ascii=False,indent=2)
+    logging.info("TERMINADO | contratos=%s eventos=%s errores=%s purge=%s",
+                 len(uni),len(events) if not events.empty else 0,len(errors),purged_count)
 
 if __name__=="__main__":
     main()
