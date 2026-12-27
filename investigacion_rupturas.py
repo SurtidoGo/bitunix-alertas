@@ -146,16 +146,16 @@ def detect(sym, m15, h1, h4):
         for side in ("LONG", "SHORT"):
             active[side] = [b for b in active[side] if not b.get("used", False) and i-b["bar"] <= 8]
         # Provisional breakout proxy: wick crosses range boundary. OHLCV cannot reveal exact intrabar sequence.
-        if r.high > res+buf and i-last["LONG"] >= 3:
+        if r.high > res+buf and i-last["LONG"] >= HORIZON:
             ev.append(event_record(sym,d,i,"BREAK_EARLY","LONG",res+buf,res,atr))
             active["LONG"].append({"bar":i,"level":res,"atr":atr}); last["LONG"]=i
-        if r.low < sup-buf and i-last["SHORT"] >= 3:
+        if r.low < sup-buf and i-last["SHORT"] >= HORIZON:
             ev.append(event_record(sym,d,i,"BREAK_EARLY","SHORT",sup-buf,sup,atr))
             active["SHORT"].append({"bar":i,"level":sup,"atr":atr}); last["SHORT"]=i
-        if r.close > res+buf and r.close > r.open and i-last["LONG"] >= 3:
+        if r.close > res+buf and r.close > r.open and i-last["LONG"] >= HORIZON:
             ev.append(event_record(sym,d,i,"BREAK_CONFIRMED","LONG",r.close,res,atr))
             active["LONG"].append({"bar":i,"level":res,"atr":atr}); last["LONG"]=i
-        if r.close < sup-buf and r.close < r.open and i-last["SHORT"] >= 3:
+        if r.close < sup-buf and r.close < r.open and i-last["SHORT"] >= HORIZON:
             ev.append(event_record(sym,d,i,"BREAK_CONFIRMED","SHORT",r.close,sup,atr))
             active["SHORT"].append({"bar":i,"level":sup,"atr":atr}); last["SHORT"]=i
         for side in ("LONG","SHORT"):
@@ -254,6 +254,8 @@ def main():
     if not events.empty:
         events=events.sort_values(["event_time","symbol"])
         split_time=int(events.event_time.quantile(0.70))
+        purge_ms=HORIZON*900000
+        events=events[(events.event_time<=split_time-purge_ms) | (events.event_time>=split_time+purge_ms)].copy()
         events["period"]=np.where(events.event_time<=split_time,"TRAIN","TEST")
         events["event_datetime_utc"]=pd.to_datetime(events.event_time,unit="ms",utc=True)
         events.to_csv(OUT+"/eventos.csv",index=False)
