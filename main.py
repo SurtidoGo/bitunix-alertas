@@ -1120,7 +1120,15 @@ def analizar_simbolo(mercado):
         )
 
         extension = analizar_extension_entrada(m15, lado, precio)
-        entrada_estado = extension["state"]
+        if extension["state"] == "MOVIMIENTO EXTENDIDO":
+            entrada_estado = "MOVIMIENTO EXTENDIDO"
+        elif (
+            extension["state"] == "ESPERAR RETROCESO"
+            or estado_base == "ESPERAR RETROCESO"
+        ):
+            entrada_estado = "ESPERAR RETROCESO"
+        else:
+            entrada_estado = "ENTRADA VIGENTE"
 
         # La lectura de ruptura/retest es informativa; no bloquea la señal.
         ruptura_retest = analizar_ruptura_retest(m15, lado)
@@ -1254,7 +1262,8 @@ def crear_mensaje(s):
         oro_detalle = (
             f"CHoCH {'sí' if oro.get('choch') else 'no'} · "
             f"BOS {'sí' if oro.get('bos') else 'no'} · "
-            f"retest {'sí' if oro.get('retest') else 'no'}"
+            f"retest {'sí' if oro.get('retest') else 'no'} · "
+            f"ADX {oro.get('adx', 0):.1f}"
         )
     else:
         oro_resumen = "No disponible"
