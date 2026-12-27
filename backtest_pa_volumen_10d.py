@@ -167,65 +167,137 @@ def v7_candidate(d1,h4,h1,m15, ticker):
 
 
 def pa_volume_feature(m15,h1,h4,side,signal_time,entry,atr15):
-    # Datos disponibles hasta el instante de señal; no mirar velas futuras.
+    # Solo velas cerradas y disponibles en el instante de señal.
     cut15=m15[m15.time+INTERVAL_MS["15m"]<=signal_time].tail(160)
-    cut1=h1[h1.time+INTERVAL_MS["1h"]<=signal_time].tail(120)
+    cut1=h1[h1.time+INTERVAL_MS["1h"]<=signal_time].tail(180)
     cut4=h4[h4.time+INTERVAL_MS["4h"]<=signal_time].tail(60)
-    if len(cut15)<30 or len(cut1)<48: return {"pass":False,"reason":"datos insuficientes"}
-    # Niveles: extremos/pivotes previos de 1H y 4H, excluyendo vela actual.
-    hist=pd.concat([cut1.tail(120),cut4.tail(30)]).drop_duplicates("time")
-    lows=hist.low.nsmallest(8).tolist()
-    highs=hist.high.nlargest(8).tolist()
-    tol=max(atr15*.30,entry*.0015)
-    levels=lows if side=="LONG" else highs
-    level=min(levels,key=lambda x:abs(entry-x)) if levels else None
-    near=level is not None and abs(entry-level)<=max(atr15*1.25,entry*.004)
-    # Reacciones observadas antes de la señal en 15m y 1h.
-    def reactions(df, key, sign):
-        count=0; ratios=[]
-        if len(df)<22: return count,1.0
-        avg=df.quoteVol.rolling(20).mean()
-        for j in range(max(1,len(df)-32),len(df)):
-            c=df.iloc[j]; volratio=float(c.quoteVol/max(avg.iloc[j],1e-12))
-            if side=="LONG":
-                hit=c.low<=level+tol and c.close>level and c.close>c.open
-            else:
-                hit=c.high>=level-tol and c.close<level and c.close<c.open
-            if hit:
-                count+=1; ratios.append(volratio)
-        return count,(float(np.mean(ratios)) if ratios else 1.0)
-    if near:
-        n15,v15=reactions(cut15,"low" if side=="LONG" else "high",1)
-        n1,v1=reactions(cut1,"low" if side=="LONG" else "high",1)
-    else: n15,n1,v15,v1=0,0,1.0,1.0
-    reaction=(n15+n1)>=1
-    reaction_vol=max(v15,v1)
-    # Perfil de volumen 5 días con 1H: POC por precio típico ponderado por quoteVol.
-    five=cut1[cut1.time>=signal_time-5*24*60*60*1000]
-    poc=None; poc_near=False; vol_profile_ratio=0.0
-    if len(five)>=48:
-        typical=(five.high+five.low+five.close)/3
-        lo=float(five.low.min()); hi=float(five.high.max())
-        if hi>lo:
-            bins=np.linspace(lo,hi,31)
-            idx=np.clip(np.digitize(typical,bins)-1,0,29)
-            sums=np.bincount(idx,weights=five.quoteVol,minlength=30)
-            k=int(np.argmax(sums)); poc=float((bins[k]+bins[k+1])/2)
-            poc_near=abs(entry-poc)<=max(atr15*.75,entry*.003)
-            vol_profile_ratio=float(sums[k]/max(np.mean(sums),1e-12))
-    # Confirmación de volumen actual 15m respecto a sus 20 barras previas.
-    last=cut15.iloc[-1]
-    relvol=float(last.quoteVol/max(cut15.quoteVol.tail(21).head(20).mean(),1e-12))
-    # No afirmamos dirección institucional: requiere reacción real y volumen.
-    passed=bool(near and reaction and (reaction_vol>=1.15 or relvol>=1.25 or n15+n1>=2)
-                and (poc_near or vol_profile_ratio>=1.20 or n15+n1>=2))
-    reason=("reacción de nivel + volumen/POC 5d" if passed else
-            f"sin confluencia suficiente (nivel={near}, reacciones={n15+n1}, vol_reacción={reaction_vol:.2f}x, POC_cerca={poc_near})")
-    return {"pass":passed,"reason":reason,"level":level,"poc5d":poc,
-            "reactions15m":n15,"reactions1h":n1,"reaction_volume_x":round(reaction_vol,3),
-            "current_volume_x":round(relvol,3),"poc_near":poc_near,
-            "profile_poc_strength":round(vol_profile_ratio,3)}
+    if len(cut15)<30 or len(cut1)<48:
+        return {"pass":False,"reason":"datos insuficientes","score":0}
+    five=cut1[cut1.time>=signal_time-5*24*60*60*1000].copy()
+    if len(five)<48:
+        return {"pass":False,"reason":"menos de 5 días de velas 1H","score":0}
 
+    # Niveles objetivos: máximo/mínimo del día anterior y semana anterior,
+    # más pivotes locales 1H/4H confirmados antes de la señal.
+    day_start=(signal_time//(24*60*60*1000))*(24*60*60*1000)
+    week_start=day_start-((datetime.fromtimestamp(day_start/1000,timezone.utc).weekday())*24*60*60*1000)
+    prev_day=cut1[(cut1.time>=day_start-24*60*60*1000)&(cut1.time<day_start)]
+    prev_week=cut1[(cut1.time>=week_start-7*24*60*60*1000)&(cut1.time<week_start)]
+    levels=[]
+    if len(prev_day):
+        levels += [("prev_day_low",float(prev_day.low.min())),("prev_day_high",float(prev_day.high.max()))]
+    if len(prev_week):
+        levels += [("prev_week_low",float(prev_week.low.min())),("prev_week_high",float(prev_week.high.max()))]
+    for frame,label in [(cut1.tail(120),"1h"),(cut4.tail(30),"4h")]:
+        # Pivote de tres barras: el pivote central queda confirmado dos barras después.
+        for j in range(2,len(frame)-2):
+            c=frame.iloc[j]
+            if c.low<=frame.iloc[j-2:j+3].low.min():
+                levels.append((label+"_swing_low",float(c.low)))
+            if c.high>=frame.iloc[j-2:j+3].high.max():
+                levels.append((label+"_swing_high",float(c.high)))
+    # Deduplicar niveles próximos para evitar contar varias veces la misma zona.
+    tol=max(atr15*.30,entry*.0015)
+    merged=[]
+    for name,price in sorted(levels,key=lambda x:abs(entry-x[1])):
+        if all(abs(price-p)>tol for _,p in merged):
+            merged.append((name,price))
+    relevant=[x for x in merged if (x[1]<=entry+tol if side=="LONG" else x[1]>=entry-tol)]
+    if not relevant:
+        relevant=merged
+    chosen=min(relevant,key=lambda x:abs(entry-x[1])) if relevant else (None,None)
+    level_name,level=chosen
+    near=level is not None and abs(entry-level)<=max(atr15*1.5,entry*.006)
+
+    # Reacciones: toque + cierre de rechazo. Agrupa velas consecutivas en un solo evento.
+    def reactions(df):
+        hits=[]; last_hit=-10
+        if level is None: return hits
+        avg=df.quoteVol.rolling(20).mean()
+        start=max(1,len(df)-48)
+        for j in range(start,len(df)):
+            c=df.iloc[j]
+            vr=float(c.quoteVol/max(float(avg.iloc[j]) if pd.notna(avg.iloc[j]) else 0,1e-12))
+            if side=="LONG":
+                touched=c.low<=level+tol
+                rejected=c.close>level+tol*.15 and c.close>c.open
+                wick=(min(c.open,c.close)-c.low)/max(c.high-c.low,1e-12)
+            else:
+                touched=c.high>=level-tol
+                rejected=c.close<level-tol*.15 and c.close<c.open
+                wick=(c.high-max(c.open,c.close))/max(c.high-c.low,1e-12)
+            if touched and rejected and j-last_hit>=3:
+                hits.append({"volume_x":vr,"wick_ratio":float(wick),"time":int(c.time)})
+                last_hit=j
+        return hits
+    r15=reactions(cut15); r1=reactions(cut1)
+    all_reactions=r15+r1
+    reaction_count=len(all_reactions)
+    reaction_volume=max([x["volume_x"] for x in all_reactions],default=1.0)
+    reaction_ok=reaction_count>=1
+
+    # Esfuerzo vs resultado: volumen alto con poco desplazamiento/cuerpo y rechazo por mecha.
+    last=cut15.iloc[-1]
+    prior=cut15.quoteVol.tail(21).head(20).mean()
+    relvol=float(last.quoteVol/max(float(prior),1e-12))
+    rng=max(float(last.high-last.low),1e-12)
+    body=abs(float(last.close-last.open))
+    body_ratio=body/rng
+    close_location=((float(last.close)-float(last.low))/rng)
+    if side=="LONG":
+        directional_close=close_location>=.65
+        rejection_wick=(min(float(last.open),float(last.close))-float(last.low))/rng
+    else:
+        directional_close=close_location<=.35
+        rejection_wick=(float(last.high)-max(float(last.open),float(last.close)))/rng
+    effort_result=bool(relvol>=1.35 and (body_ratio<=.45 or rejection_wick>=.35) and directional_close)
+
+    # Perfil de volumen aproximado 5D: distribuye quoteVol uniformemente por el
+    # rango de cada vela 1H entre bins solapados; no lo concentra en un único típico.
+    lo=float(five.low.min()); hi=float(five.high.max())
+    poc=vah=val=None; poc_strength=0.0; profile_near=False; profile_ok=False
+    if hi>lo:
+        bins=np.linspace(lo,hi,41); hist=np.zeros(40,dtype=float)
+        for _,c in five.iterrows():
+            low=float(c.low); high=float(c.high); qv=float(c.quoteVol)
+            if high<=low:
+                k=int(np.clip(np.digitize((high+low)/2,bins)-1,0,39)); hist[k]+=qv; continue
+            overlap=np.maximum(0,np.minimum(bins[1:],high)-np.maximum(bins[:-1],low))
+            total=overlap.sum()
+            if total>0: hist += qv*(overlap/total)
+        k=int(np.argmax(hist)); poc=float((bins[k]+bins[k+1])/2)
+        # 70% value area, expand from POC toward the larger adjacent volume.
+        left=right=k; accumulated=hist[k]; target=hist.sum()*.70
+        while accumulated<target and (left>0 or right<39):
+            lv=hist[left-1] if left>0 else -1
+            rv=hist[right+1] if right<39 else -1
+            if rv>lv and right<39: right+=1; accumulated+=hist[right]
+            elif left>0: left-=1; accumulated+=hist[left]
+            else: break
+        val=float(bins[left]); vah=float(bins[right+1])
+        poc_strength=float(hist[k]/max(hist.mean(),1e-12))
+        profile_near=(val<=entry<=vah) or abs(entry-poc)<=max(atr15*.75,entry*.003)
+        profile_ok=profile_near or (poc_strength>=1.5 and abs(entry-poc)<=atr15*1.5)
+
+    # Score informativo: no exige que todos los componentes coincidan.
+    # Acepta 2/4, con al menos una evidencia de estructura/reacción/flujo.
+    components={
+        "near_level":bool(near),
+        "price_reaction":bool(reaction_ok),
+        "effort_result":bool(effort_result),
+        "volume_profile":bool(profile_ok)
+    }
+    score=sum(components.values())
+    passed=bool(score>=2 and (near or reaction_ok or effort_result))
+    reason=("confluencia PA/volumen "+str(score)+"/4" if passed else
+            "confluencia insuficiente "+str(score)+"/4")
+    return {"pass":passed,"reason":reason,"score":score,"level":level,
+            "level_name":level_name,"poc5d":poc,"vah5d":vah,"val5d":val,
+            "reactions15m":len(r15),"reactions1h":len(r1),
+            "reaction_volume_x":round(reaction_volume,3),
+            "current_volume_x":round(relvol,3),"poc_near":profile_near,
+            "profile_poc_strength":round(poc_strength,3),
+            "effort_result":effort_result,"components":components}
 
 def outcome(m15,i,side,entry,atr):
     risk=atr
@@ -294,7 +366,7 @@ def analyze_symbol(item,start_ms,end_ms):
             augmented=outcome(m15,i,cand["side"],cand["entry"],cand["atr"]) if feature["pass"] else None
             row={"symbol":sym,"signal_time":t,"side":cand["side"],"score":cand["score"],
                  "entry":cand["entry"],"atr15":cand["atr"],"feature_pass":feature["pass"],
-                 "feature_reason":feature["reason"],"level":feature["level"],"poc5d":feature["poc5d"],
+                 "feature_reason":feature["reason"],"level":feature["level"],"level_name":feature.get("level_name"),"poc5d":feature["poc5d"],\n                 "vah5d":feature.get("vah5d"),"val5d":feature.get("val5d"),"pa_volume_score":feature.get("score",0),\n                 "effort_result":feature.get("effort_result",False),"components":json.dumps(feature.get("components",{})),
                  "reactions15m":feature["reactions15m"],"reactions1h":feature["reactions1h"],
                  "reaction_volume_x":feature["reaction_volume_x"],"current_volume_x":feature["current_volume_x"],
                  "poc_near":feature["poc_near"],"baseline_result":base["result"],
@@ -359,7 +431,7 @@ def main():
         "symbols_requested":len(universe),"symbols_ok":sum(x["status"]=="ok" for x in statuses),
         "symbols_errors":sum(x["status"]=="error" for x in statuses),
         "signals_v7_baseline":base,"signals_with_pa_volume_filter":aug,
-        "filtered_by_new_parameter":filtered,
+        "filtered_by_new_parameter":filtered,\n        "new_filter_pass_rate_pct":round((len(all_rows)-filtered)/max(len(all_rows),1)*100,2),\n        "new_filter_score_distribution":{str(k):sum(1 for r in all_rows if int(r.get("pa_volume_score",0))==k) for k in range(5)},
         "assumptions":{"entry":"15m close after V7-equivalent candidate is confirmed",
           "risk":"1 ATR(15m) stop; 2 ATR(15m) target = 1:2",
           "horizon":"16 following 15m candles (4 hours); TIMEOUT marked to market",
