@@ -144,7 +144,7 @@ def detect(sym, m15, h1, h4):
         res, sup = float(prev.high.max()), float(prev.low.min())
         buf = max(atr*0.05, float(r.close)*0.0002)
         for side in ("LONG", "SHORT"):
-            active[side] = [b for b in active[side] if i-b["bar"] <= 8]
+            active[side] = [b for b in active[side] if not b.get("used", False) and i-b["bar"] <= 8]
         # Provisional breakout proxy: wick crosses range boundary. OHLCV cannot reveal exact intrabar sequence.
         if r.high > res+buf and i-last["LONG"] >= 3:
             ev.append(event_record(sym,d,i,"BREAK_EARLY","LONG",res+buf,res,atr))
@@ -176,7 +176,7 @@ def detect(sym, m15, h1, h4):
                 if touched and held and reject:
                     ev.append(event_record(sym,d,i,"RETEST_CONFIRMED" if confirm else "RETEST_EARLY",
                                             side,r.close,level,float(r.atr)))
-                    br["bar"] = i+99
+                    br["used"] = True
                     last[side] = i
                     break
     return ev
@@ -217,9 +217,9 @@ def evaluate(e, d):
 
 def summarize(df):
     rows=[]
-    for (typ,side),g in df.groupby(["type","side"]):
+    for (period,typ,side),g in df.groupby(["period","type","side"]):
         rows.append({
-            "type":typ,"side":side,"events":len(g),
+            "period":period,"type":typ,"side":side,"events":len(g),
             "tp_first_0.5R_pct":(g["outcome_0.5R"]=="TP_FIRST").mean()*100,
             "sl_first_0.5R_pct":(g["outcome_0.5R"]=="SL_FIRST").mean()*100,
             "tp_first_1R_pct":(g["outcome_1R"]=="TP_FIRST").mean()*100,
@@ -253,11 +253,13 @@ def main():
     events=pd.DataFrame(all_events)
     if not events.empty:
         events=events.sort_values(["event_time","symbol"])
+        split_time=int(events.event_time.quantile(0.70))
+        events["period"]=np.where(events.event_time<=split_time,"TRAIN","TEST")
         events["event_datetime_utc"]=pd.to_datetime(events.event_time,unit="ms",utc=True)
         events.to_csv(OUT+"/eventos.csv",index=False)
         summarize(events).to_csv(OUT+"/resumen.csv",index=False)
         variants=[]
-        for (typ,side),g in events.groupby(["type","side"]):
+        for (period,typ,side),g in events.groupby(["period","type","side"]):
             masks=[
                 ("base",pd.Series(True,index=g.index)),
                 ("volumen_1.5x",g.vol_ratio>=1.5),
@@ -268,7 +270,7 @@ def main():
             for label,mask in masks:
                 sub=g[mask]
                 if len(sub)>=10:
-                    variants.append({"type":typ,"side":side,"filter":label,"n":len(sub),
+                    variants.append({"period":period,"type":typ,"side":side,"filter":label,"n":len(sub),
                         "tp_first_0.5R_pct":(sub["outcome_0.5R"]=="TP_FIRST").mean()*100,
                         "sl_first_0.5R_pct":(sub["outcome_0.5R"]=="SL_FIRST").mean()*100,
                         "median_mfe_R":sub.mfe_R.median(),"median_mae_R":sub.mae_R.median()})
@@ -278,7 +280,7 @@ def main():
             pd.DataFrame().to_csv(OUT+"/"+name,index=False)
     pd.DataFrame(errors).to_csv(OUT+"/errores.csv",index=False)
     report={
-        "created_utc":datetime.now(timezone.utc).isoformat(),"days_requested":DAYS,
+        "created_utc":datetime.now(timezone.utc).isoformat(),"days_requested":DAYS,"train_test_split":"70% TRAIN / 30% TEST por fecha de señal",
         "max_symbols":MAX_SYMBOLS,"symbols_selected":len(uni),"events":len(all_events),
         "errors":len(errors),"horizon_bars_15m":HORIZON,"round_trip_cost_assumption_pct":COST_PCT,
         "limitations":[
