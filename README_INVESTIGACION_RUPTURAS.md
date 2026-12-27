@@ -1,4 +1,4 @@
-# Investigación independiente: rupturas y retesteos — motor v2
+# Investigación independiente: rupturas y retesteos — motor v2.1
 
 Este estudio vive en la rama `investigacion-rupturas-retests-v2`. Es independiente y **no modifica V7, `main.py`, `oro_giro.py` ni el workflow `scanner.yml`**.
 
@@ -34,6 +34,9 @@ Las dos modalidades de ruptura tienen cooldown independiente, por lo que la dete
 - Se resta un coste round-trip configurable (por defecto 0.18% de precio, 0.10% comisión + 0.08% slippage).
 - El split es cronológico 70/30 y elimina eventos TRAIN cuyo horizonte cruza el corte.
 - Se informan TP-first, SL-first, salidas por tiempo y expectancy neta media/mediana en R.
+- MFE/MAE se calculan sobre el horizonte completo de 16 velas, sin detenerse en la primera salida hipotética.
+- `estabilidad_clusters.csv` calcula intervalos bootstrap del 95% remuestreando clusters símbolo-día.
+- `comparacion_pareada.csv` compara modalidades que comparten grupo de evento, lado y objetivo.
 
 ## Clasificación y límites
 Se excluyen símbolos conocidos de acciones, índices y materias primas y se inspeccionan metadatos cuando Bitunix los expone. Si la información del exchange es incompleta, no se puede garantizar una clasificación perfecta. El universo solo incluye contratos USDT abiertos en el momento de la ejecución; no reconstruye contratos retirados.
@@ -49,5 +52,7 @@ OHLCV no reconstruye el orden exacto de movimientos dentro de una vela, trades e
 - `universo.csv`: contratos incluidos.
 - `contratos_excluidos.csv`: símbolos descartados por clasificación.
 - `grupos_eventos_solapados.csv`: grupos con más de una observación relacionada.
+- `estabilidad_clusters.csv`: estabilidad de expectancy neta por clusters símbolo-día.
+- `comparacion_pareada.csv`: diferencias entre modalidades en grupos emparejados.
 - `errores.csv`: contratos sin histórico o con error.
 - `informe.json`: parámetros, definiciones y limitaciones.
