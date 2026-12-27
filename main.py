@@ -12,6 +12,7 @@ import pandas as pd
 import numpy as np
 
 from oro_giro import analizar_giro_tendencia
+from v72_experimental import analizar_modulos_v72, formatear_modulos_v72
 
 
 # ============================================================
@@ -1185,10 +1186,18 @@ def analizar_simbolo(mercado):
             h1["time"] + 60 * 60 * 1000 <= ahora_ms
         ].reset_index(drop=True)
 
+        h4_cerradas = h4[
+            h4["time"] + 4 * 60 * 60 * 1000 <= ahora_ms
+        ].reset_index(drop=True)
+
         oro_giro = analizar_giro_tendencia(
             m15_cerradas,
             h1_cerradas,
             lado
+        )
+
+        modulos_v72 = analizar_modulos_v72(
+            m15_cerradas, h1_cerradas, h4_cerradas, lado
         )
 
         return {
@@ -1221,7 +1230,8 @@ def analizar_simbolo(mercado):
             "range24": mercado["range24"],
             "volume24": mercado["volume24"],
             "evidence": evidencias,
-            "oro_giro": oro_giro
+            "oro_giro": oro_giro,
+            "modulos_v72": modulos_v72
         }
 
     except Exception as error:
@@ -1271,6 +1281,7 @@ def crear_mensaje(s):
 
     razones = extension.get("reasons") or []
     razon_texto = "; ".join(razones) if razones else "sin señales claras de extensión"
+    resumen_v72 = formatear_modulos_v72(s.get("modulos_v72"))
 
     return (
         f"{color} <b>{s['side']} · {html.escape(s['symbol'])}</b>\n"
@@ -1313,7 +1324,10 @@ def crear_mensaje(s):
         f"<b>GIRO / ESTRUCTURA ORO</b>\\n"
         f"{oro_resumen}\n{oro_detalle}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<i>Los módulos nuevos son informativos: no cambian el score ni bloquean señales. "
+        f"<b>V7.2 EXPERIMENTAL · SOLO INFORMATIVO</b>\\n"
+        f"{html.escape(resumen_v72)}\\n"
+        f"━━━━━━━━━━━━━━━━━━\\n"
+        f"<i>Los módulos V7.2 no cambian score, filtros, señales ni SL/TP. "
         f"Confirma el precio en Bitunix antes de entrar.</i>\n"
         f"🕒 {hora} · Hora de Cuba"
     )
@@ -1324,7 +1338,7 @@ def crear_mensaje(s):
 # ============================================================
 
 def main():
-    logging.info("Iniciando BITUNIX SCANNER V7.1")
+    logging.info("Iniciando BITUNIX SCANNER V7.2 EXPERIMENTAL (base V7.1)")
 
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         logging.error("Configura TELEGRAM_TOKEN y TELEGRAM_CHAT_ID.")
