@@ -152,9 +152,9 @@ def with_context(m15, h1, h4):
         q = src[["time", "ema20", "ema50"]].copy()
         q["available_time"] = q.time + step_ms(interval)
         q = q[["available_time", "ema20", "ema50"]].sort_values("available_time").rename(
-            columns={"ema20": tag+"_ema20", "ema50": tag+"_ema50"})
+            columns={"available_time": tag+"_available_time", "ema20": tag+"_ema20", "ema50": tag+"_ema50"})
         a = pd.merge_asof(a.sort_values("signal_time"), q, left_on="signal_time",
-                          right_on="available_time", direction="backward")
+                          right_on=tag+"_available_time", direction="backward")
         a[tag+"_trend"] = np.where(a[tag+"_ema20"] > a[tag+"_ema50"], "LONG",
                             np.where(a[tag+"_ema20"] < a[tag+"_ema50"], "SHORT", "NEUTRAL"))
     return a.sort_values("time").reset_index(drop=True)
