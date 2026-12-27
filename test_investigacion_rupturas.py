@@ -61,6 +61,42 @@ class ResearchEngineTests(unittest.TestCase):
         self.assertIn("BREAK_WICK_PROXY", same_bar)
         self.assertIn("BREAK_CONFIRMED", same_bar)
 
+    def test_mfe_mae_use_full_horizon_after_early_take_profit(self):
+        old_cost = engine.COST_PCT
+        try:
+            engine.COST_PCT = 0.0
+            d = pd.DataFrame([
+                {"time": i*900000, "open": 100.0, "high": h, "low": l,
+                 "close": c, "quoteVol": 1000.0}
+                for i,(h,l,c) in enumerate([
+                    (100.2,99.8,100.0), (100.2,99.8,100.0),
+                    (101.0,99.9,100.5), (102.5,99.5,101.0)
+                ])
+            ])
+            event = {"bar_index":1,"entry":100.0,"stop":99.0,"side":"LONG","risk_pct":1.0}
+            out = engine.evaluate(event,d)
+            self.assertEqual(out["outcome_0_5R"],"TP_FIRST")
+            self.assertAlmostEqual(out["mfe_R"],2.5)
+            self.assertAlmostEqual(out["mae_R"],0.5)
+        finally:
+            engine.COST_PCT = old_cost
+
+    def test_stop_has_priority_when_tp_and_sl_hit_same_candle(self):
+        old_cost = engine.COST_PCT
+        try:
+            engine.COST_PCT = 0.0
+            d = pd.DataFrame([
+                {"time": i*900000, "open": 100.0, "high": h, "low": l,
+                 "close": 100.0, "quoteVol": 1000.0}
+                for i,(h,l) in enumerate([(100.2,99.8),(100.2,99.8),(101.0,98.9)])
+            ])
+            event = {"bar_index":1,"entry":100.0,"stop":99.0,"side":"LONG","risk_pct":1.0}
+            out = engine.evaluate(event,d)
+            self.assertEqual(out["outcome_0_5R"],"SL_FIRST")
+            self.assertEqual(out["gross_R_0_5R"],-1.0)
+        finally:
+            engine.COST_PCT = old_cost
+
 
 if __name__ == "__main__":
     unittest.main()
