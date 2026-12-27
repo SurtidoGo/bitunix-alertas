@@ -1,0 +1,63 @@
+name: Investigacion independiente - Rupturas y retesteos
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Días de histórico (recomendado 30)"
+        required: true
+        default: "30"
+        type: string
+      max_symbols:
+        description: "Máximo de contratos USDT por volumen"
+        required: true
+        default: "25"
+        type: string
+      min_quote_vol:
+        description: "Volumen mínimo 24h en USDT"
+        required: true
+        default: "1000000"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: research-breakout-retest
+  cancel-in-progress: false
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+        with:
+          ref: investigacion-rupturas-retests
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests pandas numpy
+      - name: Ejecutar investigación histórica
+        env:
+          BACKTEST_DAYS: \${{ inputs.days }}
+          MAX_SYMBOLS: \${{ inputs.max_symbols }}
+          MIN_QUOTE_VOL: \${{ inputs.min_quote_vol }}
+          FORWARD_BARS: "16"
+          FEE_ROUND_TRIP_PCT: "0.10"
+          SLIPPAGE_ROUND_TRIP_PCT: "0.08"
+        run: python investigacion_rupturas.py
+      - name: Guardar resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-rupturas-retesteos-\${{ github.run_number }}
+          path: resultados_rupturas/
+          if-no-files-found: warn
+          retention-days: 30
