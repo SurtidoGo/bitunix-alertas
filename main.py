@@ -929,7 +929,7 @@ def analizar_ruptura_retest(m15, lado):
             "level": nivel,
             "false_break": bool(fallo),
             "confirmed": bool(cierre),
-            "retest": bool(reteste)
+            "retest": bool(retesteo)
         })
         return resultado
 
