@@ -1,0 +1,47 @@
+name: Backtest PA + Volumen 5D 1:2 (10 días)
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Días históricos"
+        required: true
+        default: "10"
+      max_symbols:
+        description: "Máximo de contratos (por volumen 24h actual)"
+        required: true
+        default: "120"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Descargar experimento independiente
+        uses: actions/checkout@v4
+        with:
+          ref: backtest-pa-volumen-10d
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Instalar dependencias
+        run: pip install requests pandas numpy
+      - name: Comprobar sintaxis
+        run: python -m py_compile backtest_pa_volumen_10d.py
+      - name: Ejecutar backtest
+        run: python backtest_pa_volumen_10d.py --days "${{ inputs.days }}" --max-symbols "${{ inputs.max_symbols }}"
+      - name: Subir resultados
+        uses: actions/upload-artifact@v4
+        with:
+          name: backtest-pa-volumen-10d
+          path: |
+            summary.json
+            trades.csv
+            symbols.csv
+          if-no-files-found: error
+          retention-days: 30
