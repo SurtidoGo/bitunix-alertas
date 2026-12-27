@@ -1119,6 +1119,7 @@ def crear_mensaje(s):
         oro_texto = "Diagnóstico ORO no disponible"
 
     return (
+        f"<b>🔵 V7 ORIGINAL</b>\n"
         f"{color} <b>{s['side']} · "
         f"{html.escape(s['symbol'])}</b>\n"
         f"<b>{nivel} · {s['score']}/100</b>\n"
