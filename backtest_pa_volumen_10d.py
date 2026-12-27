@@ -270,13 +270,13 @@ def analyze_symbol(item,start_ms,end_ms):
         h1=fetch_klines(sym,"1h",360,end_ms)
         h4=fetch_klines(sym,"4h",220,end_ms)
         d1=fetch_klines(sym,"1d",200,end_ms)
-        if min(len(m15),len(h1),len(h4),len(d1)) < (700,100,55,55)[0]:
+        if len(m15)<700 or len(h1)<100 or len(h4)<55 or len(d1)<55:
             return [],{"symbol":sym,"status":"insufficient_history","n15":len(m15)}
         m15,h1,h4,d1=map(indicators,(m15,h1,h4,d1))
         m15=m15[m15.time>=start_ms-36*60*60*1000].reset_index(drop=True)
         trades=[]; last_signal=-10**18
         # Cada señal se decide con velas ya cerradas. HTF disponibles solo al cierre.
-        for i in range(220,len(m15)-HORIZON_BARS-1):
+        for i in range(100,len(m15)-HORIZON_BARS-1):
             t=int(m15.iloc[i].time)+INTERVAL_MS["15m"]
             if t<start_ms or t>end_ms or t-last_signal<COOLDOWN_MS: continue
             def htf_at(df,interval):
