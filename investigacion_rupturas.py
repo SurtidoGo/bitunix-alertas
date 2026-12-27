@@ -256,49 +256,94 @@ def evaluate(e, d):
         return None
     z = dict(e)
     z.update({"mfe_R":0.0,"mae_R":0.0,"bars_observed":len(f)})
+
+    # MFE/MAE cubren TODO el horizonte, independientemente de la salida hipotética.
+    if side == "LONG":
+        z["mfe_R"] = max(0.0, float((f.high.max()-entry)/risk))
+        z["mae_R"] = max(0.0, float((entry-f.low.min())/risk))
+    else:
+        z["mfe_R"] = max(0.0, float((entry-f.low.min())/risk))
+        z["mae_R"] = max(0.0, float((f.high.max()-entry)/risk))
+
+    # Objetivos independientes; SL prevalece si TP y SL aparecen en la misma vela.
     for target in (0.5, 1.0):
         label = str(target).replace(".","_")
-        z[f"outcome_{label}R"] = "TIME_EXIT"
-        z[f"minutes_to_{label}R"] = np.nan
-        z[f"gross_R_{label}R"] = np.nan
-    # Medir cada objetivo de forma independiente; SL tiene prioridad si ambos niveles
-    # aparecen dentro de la misma vela OHLCV.
-    for target in (0.5, 1.0):
-        label = str(target).replace(".","_")
-        done = False
+        outcome, minutes, gross = "TIME_EXIT", np.nan, None
         for j, b in enumerate(f.itertuples(),1):
             if side == "LONG":
-                mfe = (b.high-entry)/risk
-                mae = (entry-b.low)/risk
-                sl = b.low <= stop
-                tp = b.high >= entry+target*risk
+                sl, tp = b.low <= stop, b.high >= entry+target*risk
             else:
-                mfe = (entry-b.low)/risk
-                mae = (b.high-entry)/risk
-                sl = b.high >= stop
-                tp = b.low <= entry-target*risk
-            z["mfe_R"] = max(z["mfe_R"],mfe)
-            z["mae_R"] = max(z["mae_R"],mae)
+                sl, tp = b.high >= stop, b.low <= entry-target*risk
             if sl:
-                z[f"outcome_{label}R"] = "SL_FIRST"
-                z[f"gross_R_{label}R"] = -1.0
-                done = True
+                outcome, gross = "SL_FIRST", -1.0
                 break
             if tp:
-                z[f"outcome_{label}R"] = "TP_FIRST"
-                z[f"minutes_to_{label}R"] = j*15
-                z[f"gross_R_{label}R"] = target
-                done = True
+                outcome, minutes, gross = "TP_FIRST", j*15, target
                 break
-        if not done:
+        if gross is None:
             last_close = float(f.iloc[-1].close)
             gross = ((last_close-entry)/risk) if side=="LONG" else ((entry-last_close)/risk)
-            z[f"gross_R_{label}R"] = gross
+        z[f"outcome_{label}R"] = outcome
+        z[f"minutes_to_{label}R"] = minutes
+        z[f"gross_R_{label}R"] = gross
+
     cost_r = COST_PCT / max(float(e["risk_pct"]), 1e-12)
     for target in (0.5, 1.0):
         label = str(target).replace(".","_")
         z[f"net_R_{label}R"] = z[f"gross_R_{label}R"] - cost_r
     return z
+
+
+def cluster_stability(df, n_boot=1000):
+    """IC bootstrap de la media neta remuestreando clusters símbolo-día."""
+    if df.empty:
+        return pd.DataFrame()
+    x = df.copy()
+    x["cluster"] = x["symbol"].astype(str) + "|" + pd.to_datetime(
+        x["event_time"], unit="ms", utc=True).dt.strftime("%Y-%m-%d")
+    rows, rng = [], np.random.default_rng(20261226)
+    for (period, typ, side), g in x.groupby(["period", "type", "side"]):
+        clusters = g.groupby("cluster")["net_R_0_5R"].mean().to_numpy(dtype=float)
+        if len(clusters) == 0:
+            continue
+        boots = np.empty(n_boot, dtype=float)
+        for k in range(n_boot):
+            boots[k] = rng.choice(clusters, size=len(clusters), replace=True).mean()
+        rows.append({
+            "period": period, "type": typ, "side": side,
+            "events": len(g), "symbol_day_clusters": len(clusters),
+            "mean_net_R_0.5R": float(g["net_R_0_5R"].mean()),
+            "cluster_boot_ci95_low": float(np.quantile(boots, 0.025)),
+            "cluster_boot_ci95_high": float(np.quantile(boots, 0.975))
+        })
+    return pd.DataFrame(rows)
+
+
+def paired_event_comparison(df):
+    """Diferencias pareadas entre modalidades que comparten grupo y lado."""
+    rows = []
+    if df.empty:
+        return pd.DataFrame(rows)
+    for period, p in df.groupby("period"):
+        for target in ("net_R_0_5R", "net_R_1_0R"):
+            wide = p.pivot_table(index=["event_group", "side"], columns="type",
+                                 values=target, aggfunc="mean")
+            cols = list(wide.columns)
+            for a_i in range(len(cols)):
+                for b_i in range(a_i+1, len(cols)):
+                    a, b = cols[a_i], cols[b_i]
+                    pair = wide[[a,b]].dropna()
+                    if pair.empty:
+                        continue
+                    diff = pair[b] - pair[a]
+                    rows.append({
+                        "period": period, "metric": target, "type_a": a, "type_b": b,
+                        "paired_groups": len(pair), "mean_b_minus_a_R": float(diff.mean()),
+                        "median_b_minus_a_R": float(diff.median()),
+                        "pct_groups_b_better": float((diff > 0).mean()*100)
+                    })
+    return pd.DataFrame(rows)
+
 
 def summarize(df):
     rows=[]
@@ -383,12 +428,16 @@ def main():
         # Diagnóstico de dependencia: eventos que comparten vela/grupo no son observaciones independientes.
         events.groupby(["period","event_group"]).size().reset_index(name="rows_in_group").to_csv(
             OUT+"/grupos_eventos_solapados.csv",index=False)
+        cluster_stability(events).to_csv(OUT+"/estabilidad_clusters.csv",index=False)
+        paired_event_comparison(events).to_csv(OUT+"/comparacion_pareada.csv",index=False)
     else:
-        for name in ["eventos.csv","resumen.csv","comparacion_filtros.csv","grupos_eventos_solapados.csv"]:
+        for name in ["eventos.csv","resumen.csv","comparacion_filtros.csv",
+                     "grupos_eventos_solapados.csv","estabilidad_clusters.csv",
+                     "comparacion_pareada.csv"]:
             pd.DataFrame().to_csv(OUT+"/"+name,index=False)
     pd.DataFrame(errors).to_csv(OUT+"/errores.csv",index=False)
     report={
-        "engine_version":"2.0",
+        "engine_version":"2.1",
         "created_utc":datetime.now(timezone.utc).isoformat(),
         "days_requested":DAYS,
         "timeframes":{"context":"4h","structure":"1h","signals":"15m"},
@@ -416,7 +465,8 @@ def main():
             "Universo de contratos USDT abiertos actualmente; contratos retirados no se reconstruyen.",
             "Filtro de clasificación excluye símbolos/metadata conocidos como acciones, índices y materias primas, pero no puede garantizar clasificación perfecta si Bitunix no publica metadatos completos.",
             "Coste round-trip es supuesto configurable; no incluye funding ni costes individualizados por contrato.",
-            "Eventos con mismo grupo o ventanas solapadas no son observaciones independientes; consultar grupos_eventos_solapados.csv.",
+            "Eventos con mismo grupo o ventanas solapadas no son observaciones independientes; consultar grupos_eventos_solapados.csv y comparacion_pareada.csv.",
+            "estabilidad_clusters.csv ofrece IC bootstrap por clusters símbolo-día; no elimina toda dependencia ni sustituye validación fuera de muestra.",
             "Resultados retrospectivos exploratorios; no prueban rentabilidad ni deben usarse como señal operativa sin validación adicional."
         ]
     }
