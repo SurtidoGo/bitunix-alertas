@@ -47,20 +47,22 @@ def api(path, params=None):
 
 
 def normalize_timestamp(value):
-    """Normalize Bitunix candle timestamps to Unix milliseconds.
-
-    Bitunix responses may expose timestamps in nanoseconds, microseconds,
-    milliseconds, or seconds. Detect by magnitude (current kline payloads
-    can use nanoseconds).
+    """Convert Bitunix timestamps to Unix milliseconds using a plausible
+    epoch range, rather than assuming a fixed maximum precision.
+    Some API payloads have been observed with extra decimal places.
     """
     stamp = int(float(value))
-    if stamp >= 100_000_000_000_000_000:  # nanoseconds
-        return stamp // 1_000_000
-    if stamp >= 100_000_000_000_000:  # microseconds
-        return stamp // 1_000
-    if stamp >= 100_000_000_000:  # milliseconds
-        return stamp
-    return stamp * 1_000  # seconds
+    # Current Unix milliseconds are around 1.8e12. Normalize higher
+    # precision values (micro/nano/pico, or extra-scaled API values)
+    # until they fall into the millisecond epoch range.
+    while stamp > 4_102_444_800_000:
+        stamp //= 1_000
+    # Convert seconds (or smaller second-based representations) upward.
+    while 0 < stamp < 100_000_000_000:
+        stamp *= 1_000
+    if not 1_000_000_000_000 <= stamp <= 4_102_444_800_000:
+        raise ValueError(f"unrecognized candle timestamp after normalization: {value!r} -> {stamp}")
+    return stamp
 
 
 def fetch_klines(symbol, interval, count, end_ms):
