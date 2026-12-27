@@ -1,0 +1,51 @@
+name: Backtest Donchian 1:2 (5 o 10 días)
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Ventana histórica (máximo 10 días)"
+        type: choice
+        required: true
+        default: "10"
+        options:
+          - "10"
+          - "5"
+      max_symbols:
+        description: "Máximo de contratos líquidos a analizar"
+        type: string
+        required: true
+        default: "40"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Descargar experimento independiente
+        uses: actions/checkout@v4
+        with:
+          ref: backtest-donchian-10d
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias
+        run: pip install requests pandas numpy
+      - name: Comprobar sintaxis
+        run: python -m py_compile backtest_donchian_10d.py
+      - name: Ejecutar backtest
+        run: python backtest_donchian_10d.py --days "${{ inputs.days }}" --max-symbols "${{ inputs.max_symbols }}"
+      - name: Subir resultados
+        uses: actions/upload-artifact@v4
+        with:
+          name: backtest-donchian-${{ inputs.days }}d
+          path: |
+            summary.json
+            trades.csv
+            symbols.csv
+          if-no-files-found: error
+          retention-days: 30
