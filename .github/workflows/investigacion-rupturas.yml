@@ -34,7 +34,7 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
         with:
-          ref: investigacion-rupturas-retests
+          ref: investigacion-rupturas-retests-v2
       - name: Configurar Python
         uses: actions/setup-python@v5
         with:
@@ -46,6 +46,8 @@ jobs:
           pip install requests pandas numpy
       - name: Comprobar sintaxis Python
         run: python -m py_compile investigacion_rupturas.py
+      - name: Pruebas unitarias
+        run: python -m unittest -v test_investigacion_rupturas.py
       - name: Ejecutar investigación histórica
         env:
           BACKTEST_DAYS: ${{ inputs.days }}
