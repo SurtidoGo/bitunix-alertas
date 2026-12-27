@@ -46,6 +46,20 @@ def api(path, params=None):
     raise RuntimeError(str(last_error))
 
 
+def normalize_timestamp(value):
+    """Normalize Bitunix candle timestamps to Unix milliseconds.
+
+    Bitunix responses may expose timestamps in microseconds, milliseconds,
+    or seconds depending on the API representation. Detect by magnitude.
+    """
+    stamp = int(float(value))
+    if stamp >= 100_000_000_000_000:  # microseconds
+        return stamp // 1_000
+    if stamp >= 100_000_000_000:  # milliseconds
+        return stamp
+    return stamp * 1_000  # seconds
+
+
 def fetch_klines(symbol, interval, count, end_ms):
     step = INTERVAL_MS[interval]
     rows = []
@@ -60,8 +74,13 @@ def fetch_klines(symbol, interval, count, end_ms):
         })
         if not isinstance(batch, list) or not batch:
             break
-        rows.extend(batch)
-        oldest = min(int(item["time"]) for item in batch)
+        normalized_batch = []
+        for item in batch:
+            candle = dict(item)
+            candle["time"] = normalize_timestamp(candle["time"])
+            normalized_batch.append(candle)
+        rows.extend(normalized_batch)
+        oldest = min(int(item["time"]) for item in normalized_batch)
         if oldest <= 0 or oldest >= cursor:
             break
         cursor = oldest
@@ -396,6 +415,15 @@ def main():
             "limitations": "not a clone of V7 or V7.1; current universe is not point-in-time and excludes delisted contracts; 10-day sample is exploratory and may be too small; estimated costs may differ from actual account fees, funding and slippage",
         },
     }
+    # Fail loudly instead of uploading a misleading "successful" empty run.
+    if not universe:
+        raise RuntimeError("No eligible USDT perpetual contracts returned by Bitunix.")
+    if not any(item["status"] == "ok" for item in statuses):
+        raise RuntimeError(
+            "Backtest aborted: zero symbols processed successfully. "
+            "Inspect symbols.csv/logs; no performance summary is valid."
+        )
+
     with open("summary.json", "w", encoding="utf-8") as file:
         json.dump(summary, file, indent=2)
     pd.DataFrame(all_trades).to_csv("trades.csv", index=False)
