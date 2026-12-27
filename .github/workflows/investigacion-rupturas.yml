@@ -48,9 +48,9 @@ jobs:
         run: python -m py_compile investigacion_rupturas.py
       - name: Ejecutar investigación histórica
         env:
-          BACKTEST_DAYS: \${{ inputs.days }}
-          MAX_SYMBOLS: \${{ inputs.max_symbols }}
-          MIN_QUOTE_VOL: \${{ inputs.min_quote_vol }}
+          BACKTEST_DAYS: ${{ inputs.days }}
+          MAX_SYMBOLS: ${{ inputs.max_symbols }}
+          MIN_QUOTE_VOL: ${{ inputs.min_quote_vol }}
           FORWARD_BARS: "16"
           FEE_ROUND_TRIP_PCT: "0.10"
           SLIPPAGE_ROUND_TRIP_PCT: "0.08"
@@ -59,7 +59,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: resultados-rupturas-retesteos-\${{ github.run_number }}
+          name: resultados-rupturas-retesteos-${{ github.run_number }}
           path: resultados_rupturas/
           if-no-files-found: warn
           retention-days: 30
