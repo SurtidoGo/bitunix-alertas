@@ -316,12 +316,21 @@ def summarize(rows,field):
     wins=sum(1 for r in vals if r[field]=="TP")
     losses=sum(1 for r in vals if r[field]=="SL")
     timeouts=sum(1 for r in vals if r[field]=="TIMEOUT")
-    net=sum(float(r[field.replace("_result","_net_R")]) for r in vals)
+    net_values=[float(r[field.replace("_result","_net_R")]) for r in vals]
+    gross_field=field.replace("_result","_gross_R")
+    net=sum(net_values)
+    gross=sum(float(r[gross_field]) for r in vals)
+    wins_net=sum(1 for x in net_values if x>0)
+    losses_net=sum(1 for x in net_values if x<0)
+    breakeven=len(vals)-wins_net-losses_net
     return {"trades":len(vals),"tp":wins,"sl":losses,"timeout":timeouts,
-            "win_rate_tp_pct":round(wins/len(vals)*100,2),
-            "net_R":round(net,3),"avg_net_R":round(net/len(vals),4),
-            "profit_factor_R":round(sum(max(float(r[field.replace("_result","_net_R")]),0) for r in vals)/
-                max(abs(sum(min(float(r[field.replace("_result","_net_R")]),0) for r in vals)),1e-12),3)}
+            "winning_trades_net":wins_net,"losing_trades_net":losses_net,"breakeven_net":breakeven,
+            "win_rate_net_pct":round(wins_net/len(vals)*100,2),
+            "tp_hit_rate_pct":round(wins/len(vals)*100,2),
+            "gross_R":round(gross,3),"net_R_after_costs":round(net,3),
+            "avg_net_R":round(net/len(vals),4),
+            "profit_factor_R":round(sum(max(x,0) for x in net_values)/
+                max(abs(sum(min(x,0) for x in net_values)),1e-12),3)}
 
 
 def main():
