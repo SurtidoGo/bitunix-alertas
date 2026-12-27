@@ -1273,6 +1273,7 @@ def crear_mensaje(s):
     razon_texto = "; ".join(razones) if razones else "sin señales claras de extensión"
 
     return (
+        f"<b>🟢 V7.1 MEJORADA</b>\n"
         f"{color} <b>{s['side']} · {html.escape(s['symbol'])}</b>\n"
         f"<b>{nivel} · {s['score']}/100</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
