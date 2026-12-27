@@ -845,6 +845,168 @@ def texto_zona(zona):
     return f"{zona[0]:.8g} - {zona[1]:.8g}"
 
 
+
+
+# ============================================================
+# CAPA INFORMATIVA V7.1: RUPTURAS, RETESTEOS Y ANTI-PERSECUCION
+# No cambia filtros, puntuacion ni condiciones que generan señales.
+# Usa 15M para estructura; no utiliza 1M/5M para generar señales.
+# ============================================================
+
+def analizar_ruptura_retest(m15, lado):
+    resultado = {
+        "label": "SIN RUPTURA RELEVANTE",
+        "level": None,
+        "false_break": False,
+        "confirmed": False,
+        "retest": False
+    }
+
+    try:
+        if m15 is None or len(m15) < 25:
+            return resultado
+
+        actual = m15.iloc[-1]
+        anteriores = m15.iloc[-21:-1]
+        tolerancia = max(float(actual["atr"]) * 0.20, 1e-12)
+
+        if lado == "LONG":
+            nivel = float(anteriores["high"].max())
+            mecha = float(actual["high"]) > nivel
+            cierre = float(actual["close"]) > nivel
+            fallo = mecha and not cierre
+
+            retesteo = False
+            for i in range(max(20, len(m15) - 9), len(m15) - 1):
+                previas = m15.iloc[max(0, i - 20):i]
+                if len(previas) < 10:
+                    continue
+                nivel_previo = float(previas["high"].max())
+                vela_rotura = m15.iloc[i]
+                if float(vela_rotura["close"]) > nivel_previo:
+                    retesteo = (
+                        float(actual["low"]) <= nivel_previo + tolerancia
+                        and float(actual["close"]) > nivel_previo
+                    )
+                    if retesteo:
+                        nivel = nivel_previo
+                        break
+        else:
+            nivel = float(anteriores["low"].min())
+            mecha = float(actual["low"]) < nivel
+            cierre = float(actual["close"]) < nivel
+            fallo = mecha and not cierre
+
+            retesteo = False
+            for i in range(max(20, len(m15) - 9), len(m15) - 1):
+                previas = m15.iloc[max(0, i - 20):i]
+                if len(previas) < 10:
+                    continue
+                nivel_previo = float(previas["low"].min())
+                vela_rotura = m15.iloc[i]
+                if float(vela_rotura["close"]) < nivel_previo:
+                    retesteo = (
+                        float(actual["high"]) >= nivel_previo - tolerancia
+                        and float(actual["close"]) < nivel_previo
+                    )
+                    if retesteo:
+                        nivel = nivel_previo
+                        break
+
+        if retesteo:
+            etiqueta = "RETESTEO DEFENDIDO"
+        elif fallo:
+            etiqueta = "INTENTO DE RUPTURA RECHAZADO"
+        elif cierre:
+            etiqueta = "RUPTURA CONFIRMADA AL CIERRE"
+        elif mecha:
+            etiqueta = "RUPTURA SOLO POR MECHA"
+        else:
+            etiqueta = "SIN RUPTURA RECIENTE"
+
+        resultado.update({
+            "label": etiqueta,
+            "level": nivel,
+            "false_break": bool(fallo),
+            "confirmed": bool(cierre),
+            "retest": bool(reteste)
+        })
+        return resultado
+
+    except Exception as error:
+        logging.warning("Error analizando ruptura/retest: %s", error)
+        return resultado
+
+
+def analizar_extension_entrada(m15, lado, precio):
+    resultado = {
+        "state": "ENTRADA VIGENTE",
+        "distance_atr": 0.0,
+        "candle_range_atr": 0.0,
+        "directional_streak": 0,
+        "reasons": []
+    }
+
+    try:
+        if m15 is None or len(m15) < 5:
+            return resultado
+
+        actual = m15.iloc[-1]
+        atr = max(float(actual["atr"]), 1e-12)
+        ema20 = float(actual["ema20"])
+
+        distancia = (
+            (float(precio) - ema20) / atr
+            if lado == "LONG"
+            else (ema20 - float(precio)) / atr
+        )
+
+        rango_vela = (
+            float(actual["high"]) - float(actual["low"])
+        ) / atr
+
+        racha = 0
+        for _, vela in m15.iloc[-4:].iloc[::-1].iterrows():
+            favorable = (
+                float(vela["close"]) > float(vela["open"])
+                if lado == "LONG"
+                else float(vela["close"]) < float(vela["open"])
+            )
+            if favorable:
+                racha += 1
+            else:
+                break
+
+        motivos = []
+        if distancia >= 0.80:
+            motivos.append("precio alejado de EMA20")
+        if rango_vela >= 1.80:
+            motivos.append("vela 15M demasiado amplia")
+        if racha >= 3:
+            motivos.append("3 o más velas seguidas en la dirección")
+
+        if len(motivos) >= 2:
+            estado = "MOVIMIENTO EXTENDIDO"
+        elif len(motivos) == 1:
+            estado = "ESPERAR RETROCESO"
+        else:
+            estado = "ENTRADA VIGENTE"
+
+        resultado.update({
+            "state": estado,
+            "distance_atr": distancia,
+            "candle_range_atr": rango_vela,
+            "directional_streak": racha,
+            "reasons": motivos
+        })
+        return resultado
+
+    except Exception as error:
+        logging.warning("Error analizando extension de entrada: %s", error)
+        return resultado
+
+
+
 # ============================================================
 # ANÁLISIS COMPLETO DE UN CONTRATO
 # ============================================================
@@ -951,11 +1113,17 @@ def analizar_simbolo(mercado):
         # Entrada: no perseguir el precio si ya se alejó.
         distancia = abs(precio - cierre_confirmacion) / atr15
 
-        entrada_estado = (
+        estado_base = (
             "ENTRADA VIGENTE"
             if distancia <= 0.35
             else "ESPERAR RETROCESO"
         )
+
+        extension = analizar_extension_entrada(m15, lado, precio)
+        entrada_estado = extension["state"]
+
+        # La lectura de ruptura/retest es informativa; no bloquea la señal.
+        ruptura_retest = analizar_ruptura_retest(m15, lado)
 
         # Stop estructural con margen de volatilidad.
         if lado == "LONG":
@@ -1024,6 +1192,10 @@ def analizar_simbolo(mercado):
             "stop": stop,
             "target": objetivo,
             "entry_state": entrada_estado,
+            "entry_state_base": estado_base,
+            "extension": extension,
+            "breakout_retest": ruptura_retest,
+            "volume_ratio_15m": float(m15.iloc[-1]["vol_ratio"]),
             "candle_id": candle_id,
             "context_1d": contexto_1d,
             "trend_4h": direccion(h4),
@@ -1057,114 +1229,80 @@ def analizar_simbolo(mercado):
 
 def crear_mensaje(s):
     color = "🟢" if s["side"] == "LONG" else "🔴"
+    nivel = "🔥 ALTA CONFLUENCIA" if s["score"] >= PUNTUACION_ALTA else "⭐ OPORTUNIDAD"
 
-    nivel = (
-        "🔥 ALTA CONFLUENCIA"
-        if s["score"] >= PUNTUACION_ALTA
-        else "⭐ OPORTUNIDAD"
-    )
+    hora = datetime.now(ZONA_HORARIA).strftime("%d/%m/%Y %H:%M:%S")
 
-    evidencia = "\n".join(
-        "• " + html.escape(str(x))
-        for x in s["evidence"]
-    )
-
-    hora = datetime.now(ZONA_HORARIA).strftime(
-        "%d/%m/%Y %H:%M:%S"
-    )
-
-    # PRESION ESTIMADA
+    # Resumen de presión: dato OHLCV estimado, no Delta/CVD real.
     presion = s.get("pressure")
-
     if presion:
-        presion_texto = (
-            f"Bloque anterior (15m): Compras {presion['buy_previous']:.1f}% | Ventas {presion['sell_previous']:.1f}%\n"
-            f"Bloque reciente (15m): Compras {presion['buy_recent']:.1f}% | Ventas {presion['sell_recent']:.1f}%\n"
-            f"Evolución: {presion['evolution']}\n"
-            f"Cambio de presión: {presion['pressure_change']:+.1f} puntos\n"
-            f"Dominancia reciente: {presion['dominance']}\n"
-            f"MACD: {presion['macd']:+.4f} | Señal: {presion['signal']:+.4f}\n"
-            f"Histograma: {presion['histogram']:+.4f}\n"
-            f"Dirección: {presion['direction']}\n"
-            f"Aceleración: {presion['acceleration']}\n"
-            f"Resultado: {presion['confirmation']}"
+        presion_resumen = (
+            f"{presion['dominance']} · compras {presion['buy_recent']:.0f}% / "
+            f"ventas {presion['sell_recent']:.0f}%\n"
+            f"{presion['evolution'].replace('_', ' ').capitalize()} · "
+            f"{presion['confirmation'].replace('_', ' ').lower()}"
         )
     else:
-        presion_texto = (
-            "Datos de presión no disponibles en este ciclo"
-        )
+        presion_resumen = "No disponible en este ciclo"
 
-    # ORO: GIRO Y CONTINUACION DE TENDENCIA
+    ruptura = s.get("breakout_retest") or {}
+    extension = s.get("extension") or {}
     oro = s.get("oro_giro") or {}
 
     if oro:
-        detalles_oro = ", ".join(
-            str(x) for x in oro.get("details", [])
-        )
-
-        oro_texto = (
-            f"Diagnóstico: {html.escape(str(oro.get('label', 'No disponible')))}\n"
-            f"Puntuación informativa: {oro.get('score', 0)}/100\n"
-            f"CHoCH: {'SÍ' if oro.get('choch') else 'NO'} | "
-            f"BOS: {'SÍ' if oro.get('bos') else 'NO'}\n"
-            f"Retesteo: {'SÍ' if oro.get('retest') else 'NO'} | "
-            f"Barrido: {'SÍ' if oro.get('sweep') else 'NO'}\n"
-            f"Volumen: {'SÍ' if oro.get('volume') else 'NO'}\n"
-            f"DI+: {oro.get('di_plus', 0):.2f} | "
-            f"DI-: {oro.get('di_minus', 0):.2f} | "
-            f"ADX: {oro.get('adx', 0):.2f}\n"
-            f"Detalles: {html.escape(detalles_oro or 'Sin detalles')}"
+        oro_resumen = html.escape(str(oro.get("label", "No disponible")))
+        oro_detalle = (
+            f"CHoCH {'sí' if oro.get('choch') else 'no'} · "
+            f"BOS {'sí' if oro.get('bos') else 'no'} · "
+            f"retest {'sí' if oro.get('retest') else 'no'}"
         )
     else:
-        oro_texto = "Diagnóstico ORO no disponible"
+        oro_resumen = "No disponible"
+        oro_detalle = ""
+
+    razones = extension.get("reasons") or []
+    razon_texto = "; ".join(razones) if razones else "sin señales claras de extensión"
 
     return (
-        f"{color} <b>{s['side']} · "
-        f"{html.escape(s['symbol'])}</b>\n"
+        f"{color} <b>{s['side']} · {html.escape(s['symbol'])}</b>\n"
         f"<b>{nivel} · {s['score']}/100</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>ENTRADA REFERENCIAL</b>\n"
+        f"<b>QUÉ HACER</b>\n"
+        f"<b>{html.escape(s['entry_state'])}</b>\n"
         f"Precio actual: <code>{s['price']:.8g}</code>\n"
-        f"Cierre confirmado: <code>{s['entry_close']:.8g}</code>\n"
-        f"Estado: <b>{s['entry_state']}</b>\n"
-        f"Stop Loss: <code>{s['stop']:.8g}</code>\n"
-        f"Take Profit: <code>{s['target']:.8g}</code>\n"
+        f"Cierre 15M: <code>{s['entry_close']:.8g}</code>\n"
+        f"SL: <code>{s['stop']:.8g}</code> · TP: <code>{s['target']:.8g}</code>\n"
+        f"<i>{html.escape(razon_texto)}</i>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>ANÁLISIS MULTITEMPORAL</b>\n"
-        f"1D: {s['context_1d']}\n"
-        f"4H: {s['trend_4h']}\n"
-        f"1H: {s['trend_1h']}\n"
-        f"15M: EMA20 confirmada\n"
+        f"<b>TENDENCIA</b>\n"
+        f"1D {s['context_1d']} · 4H {s['trend_4h']} · 1H {s['trend_1h']}\n"
+        f"15M: EMA20 confirmada por V7\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>ZONAS Y LIQUIDEZ</b>\n"
-        f"OB: {s['ob']}\n"
-        f"FVG: {s['fvg']}\n"
-        f"Liquidez: {s['liquidity']}\n"
-        f"Estructura 1H: {s['structure_1h']}\n"
+        f"<b>RUPTURA Y RETESTEO · 15M</b>\n"
+        f"{html.escape(str(ruptura.get('label', 'No disponible')))}"
+        + (f" · nivel <code>{ruptura['level']:.8g}</code>" if ruptura.get("level") is not None else "")
+        + f"\nEstructura 1H: {html.escape(str(s['structure_1h']))}\n"
+        f"OB: {html.escape(str(s['ob']))}\n"
+        f"FVG: {html.escape(str(s['fvg']))}\n"
+        f"Liquidez: {html.escape(str(s['liquidity']))}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>DATOS DEL MERCADO</b>\n"
-        f"Volumen relativo: {s['volume_ratio']:.2f}x\n"
-        f"ATR 15M: {s['atr15_pct']:.2f}%\n"
-        f"ATR 1H: {s['atr1h_pct']:.2f}%\n"
-        f"Rango 24H: {s['range24']:.2f}%\n"
-        f"Volumen 24H: {s['volume24']:,.0f} USDT\n"
-        f"RSI 15M: {s['rsi']:.1f}\n"
-        f"EMA20 15M: {s['ema20']:.8g}\n"
+        f"<b>FUERZA Y ACTIVIDAD</b>\n"
+        f"Volumen relativo: 1H {s['volume_ratio']:.2f}x · 15M {s.get('volume_ratio_15m', 0):.2f}x\n"
+        f"Presión estimada 1M: {html.escape(presion_resumen)}\n"
+        f"<i>La presión es una aproximación OHLCV, no Delta real.</i>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>PRESIÓN ESTIMADA · 30M (1M)</b>\n"
-        f"{presion_texto}\n"
-        f"<i>Estimación OHLCV; no es delta real y no modifica la señal.</i>\n"
+        f"<b>PRECIO Y RIESGO</b>\n"
+        f"Distancia EMA20: {extension.get('distance_atr', 0):+.2f} ATR · "
+        f"rango vela: {extension.get('candle_range_atr', 0):.2f} ATR\n"
+        f"RSI 15M: {s['rsi']:.1f} · ATR 15M: {s['atr15_pct']:.2f}% · ATR 1H: {s['atr1h_pct']:.2f}%\n"
+        f"Rango 24H: {s['range24']:.2f}% · Volumen 24H: {s['volume24']:,.0f} USDT\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>ORO · GIRO DE TENDENCIA</b>\n"
-        f"{oro_texto}\n"
-        f"<i>Diagnóstico informativo; no modifica la estrategia ni la puntuación V7.</i>\n"
+        f"<b>GIRO / ESTRUCTURA ORO</b>\n"
+        f"{oro_resumen}\n{oro_detalle}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>¿POR QUÉ APARECE?</b>\n"
-        f"{evidencia}\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"🕒 {hora} · Hora de Cuba\n"
-        f"<i>Alerta informativa. No ejecuta operaciones. "
-        f"Verifica el precio antes de entrar.</i>"
+        f"<i>Los módulos nuevos son informativos: no cambian el score ni bloquean señales. "
+        f"Confirma el precio en Bitunix antes de entrar.</i>\n"
+        f"🕒 {hora} · Hora de Cuba"
     )
 
 
@@ -1173,7 +1311,7 @@ def crear_mensaje(s):
 # ============================================================
 
 def main():
-    logging.info("Iniciando BITUNIX SCANNER V7")
+    logging.info("Iniciando BITUNIX SCANNER V7.1")
 
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         logging.error("Configura TELEGRAM_TOKEN y TELEGRAM_CHAT_ID.")
