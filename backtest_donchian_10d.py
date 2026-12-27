@@ -49,10 +49,13 @@ def api(path, params=None):
 def normalize_timestamp(value):
     """Normalize Bitunix candle timestamps to Unix milliseconds.
 
-    Bitunix responses may expose timestamps in microseconds, milliseconds,
-    or seconds depending on the API representation. Detect by magnitude.
+    Bitunix responses may expose timestamps in nanoseconds, microseconds,
+    milliseconds, or seconds. Detect by magnitude (current kline payloads
+    can use nanoseconds).
     """
     stamp = int(float(value))
+    if stamp >= 100_000_000_000_000_000:  # nanoseconds
+        return stamp // 1_000_000
     if stamp >= 100_000_000_000_000:  # microseconds
         return stamp // 1_000
     if stamp >= 100_000_000_000:  # milliseconds
