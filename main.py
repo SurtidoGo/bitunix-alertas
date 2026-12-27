@@ -1284,6 +1284,7 @@ def crear_mensaje(s):
     resumen_v72 = formatear_modulos_v72(s.get("modulos_v72"))
 
     return (
+        f"<b>🟣 V7.2 EXPERIMENTAL</b>\n"
         f"{color} <b>{s['side']} · {html.escape(s['symbol'])}</b>\n"
         f"<b>{nivel} · {s['score']}/100</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
