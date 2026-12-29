@@ -39,7 +39,7 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt
       - name: Comprobar sintaxis
-        run: python -m py_compile main.py oro_giro.py monitor_ob_retest.py
+        run: python -m py_compile main.py oro_giro.py monitor_ob_retest.py strategy_filters.py
       - name: Pruebas de patrones y monitor
         run: python -m unittest discover -s tests -v
       - name: Ejecutar escáner
