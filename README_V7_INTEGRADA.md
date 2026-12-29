@@ -47,7 +47,7 @@ La rama activa de desarrollo es `v7-integrada-ob-retest`. La rama `main` conserv
 
 ### Limitaciones deliberadas
 - Los niveles se infieren de OHLCV; no son órdenes reales del libro. Las zonas OB/Supply/Demand ya visitadas después de su impulso se descartan como mitigadas.
-- Antes de emitir una señal clásica se consulta el libro top-5 de Bitunix: spread máximo 0,35% y al menos 1.000 USDT de profundidad agregada en bids y asks. Es un filtro de ejecutabilidad, no una señal direccional.
+- Antes de emitir una señal clásica o una confirmación del monitor se consulta el libro top-5 de Bitunix: spread máximo 0,35% y al menos 1.000 USDT de profundidad agregada en bids y asks. Es un filtro de ejecutabilidad, no una señal direccional.
 - La psicología/FOMO se aproxima con extensión del precio y reacción en niveles; el bot no puede conocer las intenciones individuales.
 - No se activa un filtro de spread/profundidad hasta verificar el endpoint de order book de Bitunix y probar sus datos reales.
 - Estos filtros son hipótesis de selección; deben validarse con backtest cronológico, comisiones, slippage y datos fuera de muestra antes de afirmar mejora de rentabilidad.
