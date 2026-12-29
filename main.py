@@ -1058,114 +1058,48 @@ def analizar_simbolo(mercado):
 
 def crear_mensaje(s):
     color = "🟢" if s["side"] == "LONG" else "🔴"
-
     nivel = (
         "🔥 ALTA CONFLUENCIA"
         if s["score"] >= PUNTUACION_ALTA
         else "⭐ OPORTUNIDAD"
     )
+    hora = datetime.now(ZONA_HORARIA).strftime("%d/%m/%Y %H:%M:%S")
 
-    evidencia = "\n".join(
-        "• " + html.escape(str(x))
-        for x in s["evidence"]
-    )
-
-    hora = datetime.now(ZONA_HORARIA).strftime(
-        "%d/%m/%Y %H:%M:%S"
-    )
-
-    # PRESION ESTIMADA
-    presion = s.get("pressure")
-
+    presion = s.get("pressure") or {}
     if presion:
         presion_texto = (
-            f"Bloque anterior (15m): Compras {presion['buy_previous']:.1f}% | Ventas {presion['sell_previous']:.1f}%\n"
-            f"Bloque reciente (15m): Compras {presion['buy_recent']:.1f}% | Ventas {presion['sell_recent']:.1f}%\n"
-            f"Evolución: {presion['evolution']}\n"
-            f"Cambio de presión: {presion['pressure_change']:+.1f} puntos\n"
-            f"Dominancia reciente: {presion['dominance']}\n"
-            f"MACD: {presion['macd']:+.4f} | Señal: {presion['signal']:+.4f}\n"
-            f"Histograma: {presion['histogram']:+.4f}\n"
-            f"Dirección: {presion['direction']}\n"
-            f"Aceleración: {presion['acceleration']}\n"
-            f"Resultado: {presion['confirmation']}"
+            f"Presión 1M: {presion.get('dominance', 'SIN DATOS')} | "
+            f"Compras {presion.get('buy_recent', 0):.1f}% · "
+            f"Ventas {presion.get('sell_recent', 0):.1f}%\n"
+            f"Evolución: {presion.get('evolution', 'SIN DATOS')}"
         )
     else:
-        presion_texto = (
-            "Datos de presión no disponibles en este ciclo"
-        )
-
-    # ORO: GIRO Y CONTINUACION DE TENDENCIA
-    oro = s.get("oro_giro") or {}
-
-    if oro:
-        detalles_oro = ", ".join(
-            str(x) for x in oro.get("details", [])
-        )
-
-        oro_texto = (
-            f"Diagnóstico: {html.escape(str(oro.get('label', 'No disponible')))}\n"
-            f"Puntuación informativa: {oro.get('score', 0)}/100\n"
-            f"CHoCH: {'SÍ' if oro.get('choch') else 'NO'} | "
-            f"BOS: {'SÍ' if oro.get('bos') else 'NO'}\n"
-            f"Retesteo: {'SÍ' if oro.get('retest') else 'NO'} | "
-            f"Barrido: {'SÍ' if oro.get('sweep') else 'NO'}\n"
-            f"Volumen: {'SÍ' if oro.get('volume') else 'NO'}\n"
-            f"DI+: {oro.get('di_plus', 0):.2f} | "
-            f"DI-: {oro.get('di_minus', 0):.2f} | "
-            f"ADX: {oro.get('adx', 0):.2f}\n"
-            f"Detalles: {html.escape(detalles_oro or 'Sin detalles')}"
-        )
-    else:
-        oro_texto = "Diagnóstico ORO no disponible"
+        presion_texto = "Presión: no disponible"
 
     return (
-        f"<b>🔵 V7 ORIGINAL</b>\n"
-        f"{color} <b>{s['side']} · "
-        f"{html.escape(s['symbol'])}</b>\n"
+        f"<b>🔵 V7 INTEGRADA</b>\n"
+        f"{color} <b>{s['side']} · {html.escape(s['symbol'])}</b>\n"
         f"<b>{nivel} · {s['score']}/100</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>ENTRADA REFERENCIAL</b>\n"
-        f"Precio actual: <code>{s['price']:.8g}</code>\n"
+        f"<b>ENTRADA</b>\n"
+        f"Precio: <code>{s['price']:.8g}</code>\n"
         f"Cierre confirmado: <code>{s['entry_close']:.8g}</code>\n"
         f"Estado: <b>{s['entry_state']}</b>\n"
-        f"Stop Loss: <code>{s['stop']:.8g}</code>\n"
-        f"Take Profit: <code>{s['target']:.8g}</code>\n"
+        f"SL: <code>{s['stop']:.8g}</code> · "
+        f"TP: <code>{s['target']:.8g}</code>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>ANÁLISIS MULTITEMPORAL</b>\n"
-        f"1D: {s['context_1d']}\n"
-        f"4H: {s['trend_4h']}\n"
-        f"1H: {s['trend_1h']}\n"
+        f"<b>TENDENCIA</b>\n"
+        f"1D: {s['context_1d']} · 4H: {s['trend_4h']} · 1H: {s['trend_1h']}\n"
         f"15M: EMA20 confirmada\n"
         f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>ZONAS Y LIQUIDEZ</b>\n"
-        f"OB: {s['ob']}\n"
-        f"FVG: {s['fvg']}\n"
+        f"<b>ZONAS</b>\n"
+        f"OB: {s['ob']} · FVG: {s['fvg']}\n"
         f"Liquidez: {s['liquidity']}\n"
-        f"Estructura 1H: {s['structure_1h']}\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>DATOS DEL MERCADO</b>\n"
-        f"Volumen relativo: {s['volume_ratio']:.2f}x\n"
-        f"ATR 15M: {s['atr15_pct']:.2f}%\n"
-        f"ATR 1H: {s['atr1h_pct']:.2f}%\n"
-        f"Rango 24H: {s['range24']:.2f}%\n"
-        f"Volumen 24H: {s['volume24']:,.0f} USDT\n"
-        f"RSI 15M: {s['rsi']:.1f}\n"
-        f"EMA20 15M: {s['ema20']:.8g}\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>PRESIÓN ESTIMADA · 30M (1M)</b>\n"
+        f"Volumen 1H: {s['volume_ratio']:.2f}x\n"
         f"{presion_texto}\n"
-        f"<i>Estimación OHLCV; no es delta real y no modifica la señal.</i>\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>ORO · GIRO DE TENDENCIA</b>\n"
-        f"{oro_texto}\n"
-        f"<i>Diagnóstico informativo; no modifica la estrategia ni la puntuación V7.</i>\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"<b>¿POR QUÉ APARECE?</b>\n"
-        f"{evidencia}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"🕒 {hora} · Hora de Cuba\n"
-        f"<i>Alerta informativa. No ejecuta operaciones. "
+        f"<i>Alerta informativa; no ejecuta operaciones. "
         f"Verifica el precio antes de entrar.</i>"
     )
 
