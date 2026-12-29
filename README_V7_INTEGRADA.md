@@ -1,27 +1,34 @@
-# V7 Integrada — OB, Supply/Demand y retesteos
+# V7 — estrategia integrada actual
 
-Rama independiente: `v7-integrada-ob-retest`. La V7 original en `main` se conserva como respaldo.
+La rama activa de desarrollo es `v7-integrada-ob-retest`. La rama `main` conserva la V7 anterior como respaldo recuperable.
 
-## Qué conserva
-- Núcleo de señales V7: contexto 1D, tendencia 4H/1H, confirmación EMA20 15M, score, niveles y alertas manuales por Telegram.
-- Futuros USDT Bitunix; no ejecuta operaciones.
-- Presión OHLCV 1M como estimación, no Delta/CVD real.
+## Funcionamiento de alertas
 
-## Qué añade
-- Mensaje Telegram compacto con entrada, SL/TP, tendencia, OB/FVG, liquidez, volumen y presión resumida.
-- Monitor independiente que no depende de que la señal clásica supere el score mínimo.
-- Zonas Supply y Demand/OB en 1H.
-- PREALERTA al detectar cierre 15M rompiendo la zona.
-- ALERTA de RETESTEO cuando el precio vuelve a esa misma zona.
-- ALERTA de REBOTE CONFIRMADO cuando el retesteo cierra de nuevo a favor de la ruptura.
-- Dominancia compradora/vendedora de la sesión de Cuba calculada con volumen y dirección de velas 15M. Es una aproximación OHLCV, no flujo agresor real.
-- Estado persistente para evitar repetir el mismo aviso.
+### Continuación por ruptura y retesteo
+- La ruptura fresca de una zona Supply/Demand 1H solo arma el seguimiento; ya no envía una PREALERTA.
+- Cuando el precio vuelve a esa zona, se envía **PREALERTA — RETESTEO DETECTADO**.
+- Si el retesteo cierra a favor de la ruptura con cuerpo suficiente, se envía **ALERTA — CONTINUACIÓN CONFIRMADA**.
+- Si el retesteo todavía no confirma, se espera una vela cerrada posterior.
+- Si el precio atraviesa la zona antes de confirmar, el seguimiento se invalida.
+- El estado persistente evita repetir avisos de la misma zona.
 
-## Automatización
-El workflow independiente `.github/workflows/scanner-v7-integrada.yml` se programa cada 10 minutos y también permite ejecución manual. Usa los secretos TELEGRAM_TOKEN y TELEGRAM_CHAT_ID ya existentes.
+### Reversiones por doble techo y doble suelo
+- Doble techo: dos máximos similares, separados por un valle suficiente, y ruptura bajista confirmada de la línea de cuello; genera SHORT.
+- Doble suelo: dos mínimos similares, separados por un máximo suficiente, y ruptura alcista confirmada de la línea de cuello; genera LONG.
+- Se usan pivotes confirmados con velas a ambos lados, tolerancia relativa a ATR/precio y ruptura fresca de neckline al cierre de 15m.
+- La mera formación visual del segundo máximo/mínimo no genera alerta.
+- El volumen relativo y la dominancia de sesión se muestran como contexto, no como prueba de flujo institucional ni como filtro obligatorio.
+
+## Contexto conservado
+- Tendencias 1D, 4H y 1H; zonas OB/Supply/Demand, FVG, liquidez, EMA20, RSI, ATR, volumen y presión estimada OHLCV.
+- Dominancia compradora/vendedora de sesión desde medianoche de `America/Havana`, estimada a partir de velas 15m.
+- Alertas Telegram únicamente. No ejecuta operaciones.
+
+## Automatización y pruebas
+- Workflow: `.github/workflows/scanner-v7-integrada.yml`, programado cada 10 minutos y también manual.
+- Antes de escanear compila los módulos y ejecuta pruebas sintéticas para doble techo, doble suelo y ausencia de confirmación.
+- Usa los secretos existentes `TELEGRAM_TOKEN` y `TELEGRAM_CHAT_ID`.
 
 ## Precauciones
-- Los avisos de ruptura/retest son informativos, no órdenes de entrada automáticas.
-- Dominancia de sesión no bloquea por sí sola los eventos; se muestra como contexto.
-- Las zonas se calculan algorítmicamente a partir de vela contraria + desplazamiento; no son niveles institucionales garantizados.
-- Debe observarse en vivo y medirse antes de considerarla una mejora rentable.
+- Los patrones y zonas se infieren de OHLCV; no garantizan reversión ni identifican órdenes institucionales.
+- Esta actualización cambia la lógica de alertas, pero no demuestra rentabilidad. Debe observarse en vivo y evaluarse con datos posteriores, incluyendo comisiones y deslizamiento.
