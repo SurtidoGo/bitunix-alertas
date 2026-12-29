@@ -36,7 +36,7 @@ def validar_regimen_4h(df, lado):
 
 def calidad_accion_precio(df, lado, atr):
     """Vela cerrada con cuerpo y cierre direccional, sin perseguir una vela extrema."""
-    if df is None or len(df) < 2 or atr <= 0:
+    if df is None or len(df) < 1 or atr <= 0:
         return False, "SIN DATOS"
     v = df.iloc[-1]
     apertura, cierre = float(v["open"]), float(v["close"])
