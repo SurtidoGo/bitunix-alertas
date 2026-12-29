@@ -1,4 +1,5 @@
 import argparse
+from decimal import Decimal, InvalidOperation
 import json
 import logging
 import time
@@ -51,7 +52,12 @@ def normalize_timestamp(value):
     epoch range, rather than assuming a fixed maximum precision.
     Some API payloads have been observed with extra decimal places.
     """
-    stamp = int(float(value))
+    try:
+        # Decimal avoids precision loss on long integer timestamps (especially
+        # nanoseconds/picoseconds) returned by exchange APIs.
+        stamp = int(Decimal(str(value).strip()))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError(f"invalid candle timestamp: {value!r}") from exc
     # Current Unix milliseconds are around 1.8e12. Normalize higher
     # precision values (micro/nano/pico, or extra-scaled API values)
     # until they fall into the millisecond epoch range.
