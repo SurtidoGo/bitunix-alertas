@@ -92,3 +92,41 @@ def nivel_opuesto_mas_cercano(df, precio, lado, atr):
         "distance_atr": float(distancia),
         "touches": len(elegido["indices"])
     }
+
+
+MAX_SPREAD_PCT = 0.35
+MIN_PROFUNDIDAD_USDT = 1000.0
+
+
+def evaluar_libro_ordenes(datos):
+    """Control de ejecución con spread y profundidad top-5; no predice dirección."""
+    if not isinstance(datos, dict):
+        return None
+    try:
+        asks = [(float(x[0]), float(x[1])) for x in datos.get("asks", [])[:5]]
+        bids = [(float(x[0]), float(x[1])) for x in datos.get("bids", [])[:5]]
+        asks = [(p, q) for p, q in asks if p > 0 and q > 0]
+        bids = [(p, q) for p, q in bids if p > 0 and q > 0]
+        if not asks or not bids:
+            return None
+        mejor_venta = min(p for p, _ in asks)
+        mejor_compra = max(p for p, _ in bids)
+        if mejor_venta <= mejor_compra:
+            return None
+        medio = (mejor_venta + mejor_compra) / 2
+        spread_pct = (mejor_venta - mejor_compra) / medio * 100
+        profundidad_bid = sum(p * q for p, q in bids)
+        profundidad_ask = sum(p * q for p, q in asks)
+        valido = (
+            spread_pct <= MAX_SPREAD_PCT
+            and profundidad_bid >= MIN_PROFUNDIDAD_USDT
+            and profundidad_ask >= MIN_PROFUNDIDAD_USDT
+        )
+        return {
+            "valid": bool(valido),
+            "spread_pct": float(spread_pct),
+            "bid_depth_usdt": float(profundidad_bid),
+            "ask_depth_usdt": float(profundidad_ask),
+        }
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
