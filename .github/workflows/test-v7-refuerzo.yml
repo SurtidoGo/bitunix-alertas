@@ -34,3 +34,5 @@ jobs:
 # Re-run after correcting the EMA fixture.
 
 # Re-run after stronger multi-touch level handling.
+
+# Re-run after adding fresh-zone regression cases.
