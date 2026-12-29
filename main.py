@@ -13,6 +13,7 @@ import numpy as np
 
 from oro_giro import analizar_giro_tendencia
 from monitor_ob_retest import escanear_eventos, crear_mensaje_evento
+from strategy_filters import (filtrar_velas_cerradas, validar_regimen_4h, calidad_accion_precio, nivel_opuesto_mas_cercano)
 
 
 # ============================================================
@@ -34,7 +35,8 @@ VOLUMEN_24H_MINIMO = 300_000
 ATR15_MINIMO = 0.20
 ATR1H_MINIMO = 0.50
 
-PUNTUACION_MINIMA = 65
+PUNTUACION_MINIMA = 75
+COOLDOWN_ALERTA_MS = 60 * 60 * 1000
 PUNTUACION_ALTA = 80
 
 MAX_HILOS = 6
@@ -499,7 +501,10 @@ def obtener_velas(simbolo, intervalo, limite=120):
     df = df.sort_values("time").drop_duplicates("time")
     df = df.reset_index(drop=True)
 
-    if len(df) < 60:
+    # Toda la estrategia trabaja exclusivamente con velas ya cerradas.
+    ahora_ms = int(time.time() * 1000)
+    df = filtrar_velas_cerradas(df, intervalo, ahora_ms)
+    if df is None or len(df) < 60:
         return None
 
     return indicadores(df)
@@ -869,6 +874,8 @@ def analizar_simbolo(mercado):
 
         if direccion(h1) != lado:
             return None
+        if not validar_regimen_4h(h4, lado):
+            return None
 
         precio = float(mercado["price"])
 
@@ -904,18 +911,28 @@ def analizar_simbolo(mercado):
             analizar_desplazamiento(h1, lado)
         )
 
-        # Confirmación de entrada.
+        # Confirmación de entrada y lectura de acción del precio.
         ema_ok = confirmar_ema(m15, lado)
+        accion_ok, accion_label = calidad_accion_precio(m15, lado, atr15)
+        nivel_opuesto = nivel_opuesto_mas_cercano(h1, precio, lado, atr1h)
+        distancia_nivel = nivel_opuesto["distance_atr"]
+        espacio_suficiente = (
+            distancia_nivel is None
+            or distancia_nivel >= max(0.45, (atr15 * 1.25) / atr1h)
+        )
 
-        # Puntuación ponderada.
-        score = 20  # Dirección 4H + alineación 1H.
+        # Evitar perseguir movimientos ya extendidos desde la EMA20.
+        vela_actual = m15.iloc[-1]
+        extension_ema = abs(float(vela_actual["close"]) - float(vela_actual["ema20"])) / atr15
+        sin_fomo = extension_ema <= 1.25
 
-        evidencias = []
+        # Puntuación: menos peso al volumen y más a estructura, nivel y precio.
+        score = 20  # Tendencia 4H + 1H alineadas.
+        evidencias = ["Régimen 4H alineado"]
 
         if zona_ob or zona_fvg:
-            score += 20
-            evidencias.append("Zona OB/FVG cercana")
-
+            score += 15
+            evidencias.append("OB/FVG cercano y vigente")
         elif ob or fvg:
             evidencias.append("OB/FVG detectado, no cercano")
 
@@ -924,25 +941,43 @@ def analizar_simbolo(mercado):
             evidencias.append(liquidez)
 
         if desplazamiento:
-            score += 20
+            score += 15
             evidencias.append("Desplazamiento confirmado")
 
         if volumen_alto:
-            score += 15
-            evidencias.append("Volumen elevado")
-
-        if absorcion:
-            evidencias.append("Posible absorción")
+            score += 5
+            evidencias.append("Volumen 1H elevado · contexto")
 
         if ema_ok:
             score += 10
-            evidencias.append("EMA20 confirmada")
+            evidencias.append("EMA20 recuperada")
+        if accion_ok:
+            score += 10
+            evidencias.append(accion_label)
+        if espacio_suficiente and distancia_nivel is not None:
+            score += 10
+            evidencias.append(
+                f"Espacio hasta nivel opuesto: {distancia_nivel:.2f} ATR"
+            )
+        elif distancia_nivel is None:
+            score += 5
+            evidencias.append("Sin resistencia/soporte cercano detectado")
 
-        if contexto_1d != lado:
+        if contexto_1d == lado:
+            score += 5
+            evidencias.append("Contexto 1D alineado")
+        else:
             evidencias.append("Advertencia: 1D en contra")
 
-        # No se envían señales sin confirmación EMA20.
-        if not ema_ok or score < PUNTUACION_MINIMA:
+        # Puertas duras: EMA, vela direccional, sin extensión FOMO,
+        # espacio hasta la barrera y evidencia estructural/flujo de ruptura.
+        evidencia_estructura = zona_ob or zona_fvg or liquidez != "SIN CONFIRMAR"
+        evidencia_impulso = desplazamiento or liquidez != "SIN CONFIRMAR"
+        if (
+            not ema_ok or not accion_ok or not sin_fomo
+            or not espacio_suficiente or not evidencia_estructura
+            or not evidencia_impulso or score < PUNTUACION_MINIMA
+        ):
             return None
 
         vela = m15.iloc[-1]
@@ -1042,6 +1077,9 @@ def analizar_simbolo(mercado):
             "range24": mercado["range24"],
             "volume24": mercado["volume24"],
             "evidence": evidencias,
+            "opposite_level": nivel_opuesto["level"],
+            "opposite_level_distance_atr": distancia_nivel,
+            "price_action": accion_label,
             "oro_giro": oro_giro
         }
 
@@ -1137,12 +1175,20 @@ def main():
         max_workers=4
     )
     eventos_enviados = 0
+    confirmaciones_zona = set()
     for evento in eventos_zonas:
+        zona_estado = estado.setdefault("zone_monitor", {})
+        registro = zona_estado.setdefault(evento["state_key"], {})
+        # PREALERTA queda registrada internamente, pero no molesta en Telegram.
+        if evento["stage"] == "PREALERTA":
+            registro.update(evento["state_patch"])
+            continue
         if enviar_telegram(crear_mensaje_evento(evento)):
             eventos_enviados += 1
-            zona_estado = estado.setdefault("zone_monitor", {})
-            registro = zona_estado.setdefault(evento["state_key"], {})
             registro.update(evento["state_patch"])
+            confirmaciones_zona.add((
+                evento["symbol"], evento["side"], evento["candle_id"]
+            ))
 
     resultados = []
 
@@ -1171,6 +1217,13 @@ def main():
 
         if estado.get(clave) == señal["candle_id"]:
             continue
+        if (simbolo, señal["side"], señal["candle_id"]) in confirmaciones_zona:
+            continue
+        ahora_alerta = int(time.time() * 1000)
+        cooldowns = estado.setdefault("alert_cooldowns", {})
+        ultimo_aviso = int(cooldowns.get(clave, 0) or 0)
+        if ahora_alerta - ultimo_aviso < COOLDOWN_ALERTA_MS:
+            continue
 
         # Añade contexto; no filtra ni modifica la señal original.
         señal["pressure"] = analizar_presion_rapida(
@@ -1182,6 +1235,7 @@ def main():
 
         if enviar_telegram(mensaje):
             estado[clave] = señal["candle_id"]
+            cooldowns[clave] = ahora_alerta
             enviados += 1
 
     guardar_estado(estado)
