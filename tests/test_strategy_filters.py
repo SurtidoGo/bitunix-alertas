@@ -2,7 +2,8 @@ import unittest
 import pandas as pd
 from strategy_filters import (
     filtrar_velas_cerradas, validar_regimen_4h,
-    calidad_accion_precio, nivel_opuesto_mas_cercano
+    calidad_accion_precio, nivel_opuesto_mas_cercano,
+    evaluar_libro_ordenes
 )
 from monitor_ob_retest import _zona_reciente
 
@@ -65,6 +66,27 @@ class StrategyFilterTests(unittest.TestCase):
         rows[31].update({"open": 10.5, "high": 10.6, "low": 8.4, "close": 8.5})
         zona = _zona_reciente(pd.DataFrame(rows), "SUPPLY")
         self.assertIsNotNone(zona)
+
+
+    def test_orderbook_accepts_tight_spread_and_depth(self):
+        book = {
+            "bids": [["1.000", "2000"], ["0.999", "1000"]],
+            "asks": [["1.001", "2000"], ["1.002", "1000"]]
+        }
+        result = evaluar_libro_ordenes(book)
+        self.assertTrue(result["valid"])
+        self.assertLessEqual(result["spread_pct"], 0.35)
+
+    def test_orderbook_rejects_wide_spread(self):
+        book = {
+            "bids": [["0.990", "5000"]],
+            "asks": [["1.010", "5000"]]
+        }
+        result = evaluar_libro_ordenes(book)
+        self.assertFalse(result["valid"])
+
+    def test_orderbook_rejects_missing_depth(self):
+        self.assertIsNone(evaluar_libro_ordenes({"bids": [], "asks": []}))
 
 
 if __name__ == "__main__":
