@@ -52,6 +52,16 @@ def _zona_reciente(df, tipo):
         if high <= low:
             continue
 
+        # Una zona ya tocada después del impulso deja de considerarse fresca.
+        posteriores = df.iloc[i + 2:]
+        if len(posteriores):
+            zona_mitigada = (
+                (posteriores["high"] >= low)
+                & (posteriores["low"] <= high)
+            ).any()
+            if zona_mitigada:
+                continue
+
         return {
             "type": tipo,
             "low": low,
