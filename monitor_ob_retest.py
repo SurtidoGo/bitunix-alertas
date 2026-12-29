@@ -17,11 +17,7 @@ def _cerradas(df, duracion_ms, ahora_ms):
 
 
 def _zona_reciente(df, tipo):
-    """
-    Detecta la última zona de demanda/supply nacida de una vela contraria
-    seguida por desplazamiento >= 1.2 ATR. La zona se conserva después
-    de romperse para poder vigilar su retesteo.
-    """
+    """Última zona Supply/Demand nacida de vela contraria + desplazamiento."""
     if df is None or len(df) < 30:
         return None
 
@@ -64,7 +60,6 @@ def _zona_reciente(df, tipo):
             "zone_id": f"{tipo}:{int(origen['time'])}:{low:.12g}:{high:.12g}",
             "displacement": cuerpo / atr
         }
-
     return None
 
 
@@ -106,6 +101,107 @@ def _dominancia_sesion(df, zona_horaria):
     return {"label": label, "buy": buy, "sell": sell}
 
 
+def _detectar_doble_techo_suelo(df):
+    """
+    Detecta patrones de 15m confirmados por ruptura fresca de neckline.
+    Usa pivotes confirmados (2 velas a cada lado); no alerta solo por la forma.
+    """
+    if df is None or len(df) < 35:
+        return None
+
+    n = len(df)
+    actual = df.iloc[-1]
+    anterior = df.iloc[-2]
+    atr = max(float(actual["atr"]), 1e-12)
+    cierre = float(actual["close"])
+    apertura = float(actual["open"])
+    cuerpo = abs(cierre - apertura)
+    if cuerpo < atr * 0.20:
+        return None
+
+    pivotes_high = []
+    pivotes_low = []
+    # Los dos últimos datos no pueden ser pivote confirmado: necesitan 2 velas a la derecha.
+    for i in range(2, n - 2):
+        ventana = df.iloc[i - 2:i + 3]
+        hi = float(df.iloc[i]["high"])
+        lo = float(df.iloc[i]["low"])
+        if hi >= float(ventana["high"].max()) and (window_left := df.iloc[i - 2:i]["high"].max()) < hi:
+            if hi > float(df.iloc[i + 1:i + 3]["high"].max()):
+                pivotes_high.append(i)
+        if lo <= float(ventana["low"].min()) and (window_left_low := df.iloc[i - 2:i]["low"].min()) > lo:
+            if lo < float(df.iloc[i + 1:i + 3]["low"].min()):
+                pivotes_low.append(i)
+
+    tolerancia = max(atr * 0.35, abs(cierre) * 0.0025)
+
+    # Doble techo: dos máximos similares, valle intermedio y ruptura bajista del cuello.
+    candidatos = []
+    recientes_high = [i for i in pivotes_high if n - 45 <= i <= n - 3]
+    for pos, segundo in enumerate(recientes_high):
+        for primero in reversed(recientes_high[:pos]):
+            separacion = segundo - primero
+            if separacion < 4 or separacion > 40:
+                continue
+            p1 = float(df.iloc[primero]["high"])
+            p2 = float(df.iloc[segundo]["high"])
+            if abs(p1 - p2) > tolerancia:
+                continue
+            cuello = float(df.iloc[primero + 1:segundo]["low"].min())
+            if min(p1, p2) - cuello < atr * 0.60:
+                continue
+            cruce = float(anterior["close"]) >= cuello and cierre < cuello
+            vela_bajista = cierre < apertura
+            if cruce and vela_bajista:
+                candidatos.append({
+                    "pattern": "DOBLE TECHO",
+                    "side": "SHORT",
+                    "neckline": cuello,
+                    "pivot1": int(df.iloc[primero]["time"]),
+                    "pivot2": int(df.iloc[segundo]["time"]),
+                    "price": cierre,
+                    "volume_ratio": float(actual.get("vol_ratio", 1.0)),
+                    "candle_id": str(int(actual["time"]))
+                })
+        if candidatos:
+            break
+
+    if candidatos:
+        return candidatos[-1]
+
+    # Doble suelo: dos mínimos similares, techo intermedio y ruptura alcista del cuello.
+    recientes_low = [i for i in pivotes_low if n - 45 <= i <= n - 3]
+    for pos, segundo in enumerate(recientes_low):
+        for primero in reversed(recientes_low[:pos]):
+            separacion = segundo - primero
+            if separacion < 4 or separacion > 40:
+                continue
+            p1 = float(df.iloc[primero]["low"])
+            p2 = float(df.iloc[segundo]["low"])
+            if abs(p1 - p2) > tolerancia:
+                continue
+            cuello = float(df.iloc[primero + 1:segundo]["high"].max())
+            if cuello - max(p1, p2) < atr * 0.60:
+                continue
+            cruce = float(anterior["close"]) <= cuello and cierre > cuello
+            vela_alcista = cierre > apertura
+            if cruce and vela_alcista:
+                return {
+                    "pattern": "DOBLE SUELO",
+                    "side": "LONG",
+                    "neckline": cuello,
+                    "pivot1": int(df.iloc[primero]["time"]),
+                    "pivot2": int(df.iloc[segundo]["time"]),
+                    "price": cierre,
+                    "volume_ratio": float(actual.get("vol_ratio", 1.0)),
+                    "candle_id": str(int(actual["time"]))
+                }
+        if recientes_low:
+            break
+
+    return None
+
+
 def _analizar_uno(item, obtener_velas, zona_horaria, ahora_ms):
     symbol = item["symbol"]
     try:
@@ -113,7 +209,7 @@ def _analizar_uno(item, obtener_velas, zona_horaria, ahora_ms):
         m15 = obtener_velas(symbol, "15m", 120)
         h1 = _cerradas(h1, INTERVALO_1H_MS, ahora_ms)
         m15 = _cerradas(m15, INTERVALO_15M_MS, ahora_ms)
-        if h1 is None or m15 is None or len(h1) < 30 or len(m15) < 25:
+        if h1 is None or m15 is None or len(h1) < 30 or len(m15) < 35:
             return []
 
         dominancia = _dominancia_sesion(m15, zona_horaria)
@@ -124,12 +220,17 @@ def _analizar_uno(item, obtener_velas, zona_horaria, ahora_ms):
         candle_id = str(int(actual["time"]))
         volume_ratio = float(actual.get("vol_ratio", 1.0))
 
-        zonas = [
-            _zona_reciente(h1, "SUPPLY"),
-            _zona_reciente(h1, "DEMAND")
-        ]
         salida = []
+        patron = _detectar_doble_techo_suelo(m15)
+        if patron:
+            patron.update({
+                "symbol": symbol,
+                "dominance": dominancia,
+                "state_key": f"double_pattern|{symbol}|{patron['pattern']}|{patron['pivot1']}|{patron['pivot2']}"
+            })
+            salida.append({"_pattern": True, **patron})
 
+        zonas = [_zona_reciente(h1, "SUPPLY"), _zona_reciente(h1, "DEMAND")]
         for zona in [z for z in zonas if z]:
             state_key = f"{symbol}|{zona['zone_id']}"
             long_side = zona["type"] == "SUPPLY"
@@ -154,9 +255,6 @@ def _analizar_uno(item, obtener_velas, zona_horaria, ahora_ms):
                     and body >= atr * 0.25
                 )
 
-            registro = None
-            # Buscar el registro de zona anterior lo hace el llamador mediante estado.
-            # Se adjunta luego en escanear_eventos.
             salida.append({
                 "_candidate": True,
                 "symbol": symbol,
@@ -199,74 +297,95 @@ def escanear_eventos(mercado, obtener_velas, estado, zona_horaria, max_workers=4
     eventos = []
 
     for c in candidatos:
+        if c.get("_pattern"):
+            key = c["state_key"]
+            if not monitor.get(key, {}).get("alert_sent"):
+                eventos.append(_evento_patron(c))
+            continue
+
         key = c["state_key"]
         reg = monitor.get(key, {})
         zone = c["zone"]
         long_side = c["side"] == "LONG"
 
-        # PREALERTA: ruptura recién confirmada al cierre de 15m.
-        if not reg.get("prealert_sent"):
+        # La ruptura solo arma el seguimiento; no genera una notificación.
+        if not reg.get("break_candle"):
             if c["breaks_now"]:
-                patch = {
-                    "prealert_sent": True,
+                monitor[key] = {
                     "phase": "BROKEN",
-                    "break_candle": c["candle_id"],
-                    "last_seen": c["candle_id"]
+                    "break_candle": c["candle_id"]
                 }
-                eventos.append(_evento(c, "PREALERTA", patch))
-                continue
-            # Si el cierre de ruptura ocurrió en la vela anterior, se conserva
-            # la oportunidad solo durante un ciclo para no emitir alertas tardías.
-            if c["previous_breaks"]:
-                patch = {
-                    "prealert_sent": True,
+                reg = monitor[key]
+            elif c["previous_breaks"]:
+                monitor[key] = {
                     "phase": "BROKEN",
-                    "break_candle": c["previous_candle_id"],
-                    "last_seen": c["candle_id"]
+                    "break_candle": c["previous_candle_id"]
                 }
-                eventos.append(_evento(c, "PREALERTA", patch))
+                reg = monitor[key]
+            else:
                 continue
 
-        if not reg.get("prealert_sent"):
+        if int(c["candle_id"]) <= int(reg.get("break_candle", "0")):
             continue
 
-        # No contar como retesteo la misma vela que rompió la zona.
-        if reg.get("break_candle") == c["candle_id"]:
+        # Invalidación: el precio atraviesa toda la zona antes de confirmar.
+        if (long_side and c["close"] < zone["low"]) or (
+            not long_side and c["close"] > zone["high"]
+        ):
+            reg["phase"] = "INVALIDATED"
+            continue
+        if reg.get("phase") == "INVALIDATED" or reg.get("alert_sent"):
             continue
 
         touched = (
             c["low"] <= zone["high"] + c["atr"] * 0.12
             and c["high"] >= zone["low"] - c["atr"] * 0.12
         )
-
-        if touched and not reg.get("retest_sent"):
-            patch = {
-                "retest_sent": True,
-                "phase": "RETESTED",
-                "last_seen": c["candle_id"]
-            }
-            eventos.append(_evento(c, "RETESTEO", patch))
-
-        # Rebote/rechazo: retesteo con cierre de vuelta fuera de la zona
-        # y vela con cuerpo a favor del lado de la ruptura.
+        favorable_close = (
+            c["close"] > zone["high"] and c["close"] > c["open"]
+            if long_side
+            else c["close"] < zone["low"] and c["close"] < c["open"]
+        )
         cuerpo = abs(c["close"] - c["open"])
-        if long_side:
-            rebote = touched and c["close"] > zone["high"] and c["close"] > c["open"]
-        else:
-            rebote = touched and c["close"] < zone["low"] and c["close"] < c["open"]
+        confirmacion = favorable_close and cuerpo >= c["atr"] * 0.25
 
-        if rebote and cuerpo >= c["atr"] * 0.25 and not reg.get("bounce_sent"):
+        if not reg.get("retest_sent"):
+            if not touched:
+                continue
+            if confirmacion:
+                patch = {
+                    "phase": "CONFIRMED",
+                    "retest_sent": True,
+                    "retest_candle": c["candle_id"],
+                    "alert_sent": True
+                }
+                eventos.append(_evento(c, "ALERTA", patch))
+            else:
+                patch = {
+                    "phase": "RETESTED",
+                    "retest_sent": True,
+                    "retest_candle": c["candle_id"]
+                }
+                eventos.append(_evento(c, "PREALERTA", patch))
+            continue
+
+        # Si el primer retesteo no confirmó, esperar una vela cerrada posterior.
+        if int(c["candle_id"]) <= int(reg.get("retest_candle", "0")):
+            continue
+        if confirmacion:
             patch = {
-                "bounce_sent": True,
-                "phase": "BOUNCED",
+                "phase": "CONFIRMED",
+                "alert_sent": True,
                 "last_seen": c["candle_id"]
             }
-            eventos.append(_evento(c, "REBOTE CONFIRMADO", patch))
+            eventos.append(_evento(c, "ALERTA", patch))
 
-    # Evitar estados obsoletos indefinidamente.
+    # Limpiar estados antiguos sin borrar patrones recientes.
     limite = ahora_ms - 4 * 24 * 60 * 60 * 1000
     for key in list(monitor.keys()):
         try:
+            if key.startswith("double_pattern|"):
+                continue
             created = int(key.split("|")[1].split(":")[1])
             if created < limite:
                 del monitor[key]
@@ -281,6 +400,7 @@ def _evento(c, etapa, patch):
         "symbol": c["symbol"],
         "side": c["side"],
         "stage": etapa,
+        "pattern": None,
         "zone_type": c["zone"]["type"],
         "zone_low": c["zone"]["low"],
         "zone_high": c["zone"]["high"],
@@ -293,26 +413,45 @@ def _evento(c, etapa, patch):
     }
 
 
+def _evento_patron(c):
+    return {
+        "symbol": c["symbol"],
+        "side": c["side"],
+        "stage": "ALERTA",
+        "pattern": c["pattern"],
+        "zone_type": "LINEA DE CUELLO",
+        "zone_low": c["neckline"],
+        "zone_high": c["neckline"],
+        "price": c["price"],
+        "volume_ratio": c["volume_ratio"],
+        "dominance": c["dominance"],
+        "state_key": c["state_key"],
+        "state_patch": {"alert_sent": True, "confirmed_candle": c["candle_id"]},
+        "candle_id": c["candle_id"]
+    }
+
+
 def crear_mensaje_evento(e):
     color = "🟢" if e["side"] == "LONG" else "🔴"
-    if e["stage"] == "PREALERTA":
-        accion = "RUPTURA CONFIRMADA"
-    elif e["stage"] == "RETESTEO":
-        accion = "EL PRECIO VOLVIÓ A LA ZONA"
+    if e.get("pattern"):
+        titulo = e["pattern"] + " CONFIRMADO"
+        detalle = "Ruptura confirmada de línea de cuello"
+    elif e["stage"] == "PREALERTA":
+        titulo = "RETESTEO DETECTADO"
+        detalle = "Ruptura previa + regreso a la zona"
     else:
-        accion = "RECHAZO Y CONTINUACIÓN CONFIRMADOS"
+        titulo = "CONTINUACIÓN CONFIRMADA"
+        detalle = "Ruptura + retesteo + confirmación"
 
     return (
-        f"<b>🟣 V7 INTEGRADA · {e['stage']}</b>\n"
+        f"<b>🟣 V7 · {e['stage']}</b>\n"
         f"{color} <b>{e['side']} · {e['symbol']}</b>\n"
-        f"<b>{accion}</b>\n"
-        f"Zona {e['zone_type']} 1H: "
-        f"<code>{e['zone_low']:.8g} – {e['zone_high']:.8g}</code>\n"
-        f"Precio cierre 15M: <code>{e['price']:.8g}</code>\n"
-        f"Volumen 15M: {e['volume_ratio']:.2f}x\n"
+        f"<b>{titulo}</b>\n"
+        f"{detalle}\n"
+        f"{e['zone_type']}: <code>{e['zone_low']:.8g} – {e['zone_high']:.8g}</code>\n"
+        f"Cierre 15M: <code>{e['price']:.8g}</code> · Vol: {e['volume_ratio']:.2f}x\n"
         f"Dominancia sesión: {e['dominance']['label']} "
-        f"(Compras {e['dominance']['buy']:.1f}% / "
-        f"Ventas {e['dominance']['sell']:.1f}%)\n"
-        f"🕒 Confirmación al cierre 15M · Hora de Cuba\n"
-        f"<i>Alerta informativa; verifica el precio antes de entrar.</i>"
+        f"(C {e['dominance']['buy']:.0f}% / V {e['dominance']['sell']:.0f}%)\n"
+        f"🕒 Confirmado al cierre 15M · Hora de Cuba\n"
+        f"<i>Alerta informativa; no ejecuta operaciones.</i>"
     )
