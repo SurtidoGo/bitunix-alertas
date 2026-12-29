@@ -12,6 +12,7 @@ import pandas as pd
 import numpy as np
 
 from oro_giro import analizar_giro_tendencia
+from monitor_ob_retest import escanear_eventos, crear_mensaje_evento
 
 
 # ============================================================
@@ -1174,7 +1175,7 @@ def crear_mensaje(s):
 # ============================================================
 
 def main():
-    logging.info("Iniciando BITUNIX SCANNER V7")
+    logging.info("Iniciando BITUNIX SCANNER V7 INTEGRADA")
 
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         logging.error("Configura TELEGRAM_TOKEN y TELEGRAM_CHAT_ID.")
@@ -1191,6 +1192,24 @@ def main():
     )
 
     estado = cargar_estado()
+
+    # Monitor independiente de rupturas OB/Supply/Demand y retesteos.
+    # No depende de que la señal clásica V7 supere sus filtros.
+    eventos_zonas = escanear_eventos(
+        mercado,
+        obtener_velas,
+        estado,
+        ZONA_HORARIA,
+        max_workers=4
+    )
+    eventos_enviados = 0
+    for evento in eventos_zonas:
+        if enviar_telegram(crear_mensaje_evento(evento)):
+            eventos_enviados += 1
+            zona_estado = estado.setdefault("zone_monitor", {})
+            registro = zona_estado.setdefault(evento["state_key"], {})
+            registro.update(evento["state_patch"])
+
     resultados = []
 
     with ThreadPoolExecutor(max_workers=MAX_HILOS) as executor:
