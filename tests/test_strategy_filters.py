@@ -21,7 +21,7 @@ class StrategyFilterTests(unittest.TestCase):
             "close": [13]*8
         })
         self.assertTrue(validar_regimen_4h(df, "LONG"))
-        df.loc[7, "ema50"] = 11
+        df.loc[7, "ema50"] = 9
         self.assertFalse(validar_regimen_4h(df, "LONG"))
 
     def test_long_candle_quality_and_fomo(self):
