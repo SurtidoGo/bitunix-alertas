@@ -1221,6 +1221,17 @@ def main():
             # Marcar la zona como procesada evita que reaparezca al terminar el cooldown.
             registro.update(evento["state_patch"])
             continue
+        libro_evento = evaluar_libro_ordenes(get_json(
+            "/api/v1/futures/market/depth",
+            {"symbol": evento["symbol"], "limit": "5"}
+        ))
+        if libro_evento is None or not libro_evento["valid"]:
+            logging.info(
+                "%s: evento %s bloqueado por spread/profundidad",
+                evento["symbol"], evento["side"]
+            )
+            continue
+        evento["orderbook"] = libro_evento
         if enviar_telegram(crear_mensaje_evento(evento)):
             eventos_enviados += 1
             registro.update(evento["state_patch"])
