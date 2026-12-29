@@ -36,3 +36,5 @@ jobs:
 # Re-run after stronger multi-touch level handling.
 
 # Re-run after adding fresh-zone regression cases.
+
+# Re-run after unified alert cooldown and fresh-zone checks.
