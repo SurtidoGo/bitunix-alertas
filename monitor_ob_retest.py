@@ -459,6 +459,9 @@ def crear_mensaje_evento(e):
         f"Cierre 15M: <code>{e['price']:.8g}</code> · Vol: {e['volume_ratio']:.2f}x\n"
         f"Dominancia sesión: {e['dominance']['label']} "
         f"(C {e['dominance']['buy']:.0f}% / V {e['dominance']['sell']:.0f}%)\n"
+        f"Spread libro: {e.get('orderbook', {}).get('spread_pct', 0):.3f}% · "
+        f"Profundidad bid/ask: {e.get('orderbook', {}).get('bid_depth_usdt', 0):.0f}/"
+        f"{e.get('orderbook', {}).get('ask_depth_usdt', 0):.0f} USDT\n"
         f"🕒 Confirmado al cierre 15M · Hora de Cuba\n"
         f"<i>Alerta informativa; no ejecuta operaciones.</i>"
     )
