@@ -1,0 +1,94 @@
+"""Filtros conservadores de velas cerradas, estructura y niveles."""
+import pandas as pd
+
+INTERVALOS_MS = {
+    "1m": 60_000, "5m": 300_000, "15m": 900_000,
+    "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000,
+}
+
+
+def filtrar_velas_cerradas(df, intervalo, ahora_ms):
+    duracion = INTERVALOS_MS.get(intervalo)
+    if duracion is None or df is None or df.empty:
+        return None
+    salida = df[df["time"] + duracion <= ahora_ms].copy()
+    return salida.reset_index(drop=True)
+
+
+def validar_regimen_4h(df, lado):
+    """Exige alineación y pendiente de EMA50; reduce señales en rango."""
+    if df is None or len(df) < 8:
+        return False
+    actual = df.iloc[-1]
+    referencia = df.iloc[-5]
+    if lado == "LONG":
+        return bool(
+            actual["ema20"] > actual["ema50"]
+            and actual["close"] > actual["ema20"]
+            and actual["ema50"] > referencia["ema50"]
+        )
+    return bool(
+        actual["ema20"] < actual["ema50"]
+        and actual["close"] < actual["ema20"]
+        and actual["ema50"] < referencia["ema50"]
+    )
+
+
+def calidad_accion_precio(df, lado, atr):
+    """Vela cerrada con cuerpo y cierre direccional, sin perseguir una vela extrema."""
+    if df is None or len(df) < 2 or atr <= 0:
+        return False, "SIN DATOS"
+    v = df.iloc[-1]
+    apertura, cierre = float(v["open"]), float(v["close"])
+    alto, bajo = float(v["high"]), float(v["low"])
+    rango = max(alto - bajo, 1e-12)
+    cuerpo = abs(cierre - apertura)
+    posicion_cierre = (cierre - bajo) / rango
+    cuerpo_ratio = cuerpo / rango
+    if cuerpo > atr * 1.8:
+        return False, "VELA EXTENDIDA · POSIBLE FOMO"
+    if lado == "LONG":
+        ok = cierre > apertura and cuerpo_ratio >= 0.45 and posicion_cierre >= 0.68
+    else:
+        ok = cierre < apertura and cuerpo_ratio >= 0.45 and posicion_cierre <= 0.32
+    return bool(ok), ("RECHAZO/CIERRE A FAVOR" if ok else "SIN RECHAZO CLARO")
+
+
+def nivel_opuesto_mas_cercano(df, precio, lado, atr):
+    """Detecta pivotes confirmados 2+2 y devuelve la barrera contraria más cercana."""
+    if df is None or len(df) < 20 or atr <= 0:
+        return {"level": None, "distance_atr": None, "touches": 0}
+    pivotes = []
+    inicio = max(2, len(df) - 100)
+    for i in range(inicio, len(df) - 2):
+        hi = float(df.iloc[i]["high"])
+        lo = float(df.iloc[i]["low"])
+        ventana = df.iloc[i-2:i+3]
+        if hi == float(ventana["high"].max()) and (ventana["high"] == hi).sum() == 1:
+            pivotes.append(("R", hi, i))
+        if lo == float(ventana["low"].min()) and (ventana["low"] == lo).sum() == 1:
+            pivotes.append(("S", lo, i))
+    tipo = "R" if lado == "LONG" else "S"
+    candidatos = [(p, i) for t, p, i in pivotes if t == tipo and
+                  (p > precio if lado == "LONG" else p < precio)]
+    if not candidatos:
+        return {"level": None, "distance_atr": None, "touches": 0}
+    tolerancia = max(atr * 0.22, abs(precio) * 0.001)
+    agrupados = []
+    for nivel, indice in candidatos:
+        grupo = next((g for g in agrupados if abs(g["level"] - nivel) <= tolerancia), None)
+        if grupo is None:
+            agrupados.append({"level": nivel, "indices": [indice]})
+        else:
+            grupo["indices"].append(indice)
+            grupo["level"] = sum(
+                float(df.iloc[j]["high"] if tipo == "R" else df.iloc[j]["low"])
+                for j in grupo["indices"]
+            ) / len(grupo["indices"])
+    elegido = min(agrupados, key=lambda g: abs(g["level"] - precio))
+    distancia = abs(elegido["level"] - precio) / atr
+    return {
+        "level": float(elegido["level"]),
+        "distance_atr": float(distancia),
+        "touches": len(elegido["indices"])
+    }
