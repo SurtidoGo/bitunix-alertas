@@ -4,6 +4,7 @@ from strategy_filters import (
     filtrar_velas_cerradas, validar_regimen_4h,
     calidad_accion_precio, nivel_opuesto_mas_cercano
 )
+from monitor_ob_retest import _zona_reciente
 
 
 class StrategyFilterTests(unittest.TestCase):
@@ -39,6 +40,31 @@ class StrategyFilterTests(unittest.TestCase):
         result=nivel_opuesto_mas_cercano(df, 10.5, "LONG", 1)
         self.assertIsNotNone(result["level"])
         self.assertGreater(result["distance_atr"], 0)
+
+
+    def test_supply_zone_is_not_fresh_after_revisit(self):
+        rows = []
+        for i in range(40):
+            rows.append({
+                "time": i * 3600000, "open": 8.5, "high": 8.6,
+                "low": 8.4, "close": 8.5, "atr": 1.0
+            })
+        rows[30].update({"open": 10.2, "high": 10.6, "low": 9.9, "close": 10.5})
+        rows[31].update({"open": 10.5, "high": 10.6, "low": 8.4, "close": 8.5})
+        rows[35].update({"high": 10.2, "low": 9.95})
+        self.assertIsNone(_zona_reciente(pd.DataFrame(rows), "SUPPLY"))
+
+    def test_supply_zone_remains_fresh_without_revisit(self):
+        rows = []
+        for i in range(40):
+            rows.append({
+                "time": i * 3600000, "open": 8.5, "high": 8.6,
+                "low": 8.4, "close": 8.5, "atr": 1.0
+            })
+        rows[30].update({"open": 10.2, "high": 10.6, "low": 9.9, "close": 10.5})
+        rows[31].update({"open": 10.5, "high": 10.6, "low": 8.4, "close": 8.5})
+        zona = _zona_reciente(pd.DataFrame(rows), "SUPPLY")
+        self.assertIsNotNone(zona)
 
 
 if __name__ == "__main__":
