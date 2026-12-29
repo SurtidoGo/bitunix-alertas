@@ -32,3 +32,5 @@ jobs:
 # Trigger regression run after final filter fixes.
 
 # Re-run after correcting the EMA fixture.
+
+# Re-run after stronger multi-touch level handling.
