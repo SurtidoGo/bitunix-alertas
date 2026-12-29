@@ -17,7 +17,7 @@ class StrategyFilterTests(unittest.TestCase):
 
     def test_regime_requires_ema50_slope(self):
         df = pd.DataFrame({
-            "ema20": [12]*8, "ema50": [10,10,10,10,10,10,10,10],
+            "ema20": [12]*8, "ema50": [8,8.5,9,9.5,10,10.5,11,12],
             "close": [13]*8
         })
         self.assertTrue(validar_regimen_4h(df, "LONG"))
