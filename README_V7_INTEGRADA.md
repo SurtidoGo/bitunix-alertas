@@ -32,3 +32,21 @@ La rama activa de desarrollo es `v7-integrada-ob-retest`. La rama `main` conserv
 ## Precauciones
 - Los patrones y zonas se infieren de OHLCV; no garantizan reversión ni identifican órdenes institucionales.
 - Esta actualización cambia la lógica de alertas, pero no demuestra rentabilidad. Debe observarse en vivo y evaluarse con datos posteriores, incluyendo comisiones y deslizamiento.
+
+
+## Refuerzo de calidad de señales (29-dic-2026)
+- Todos los marcos (1D/4H/1H/15M) se filtran para usar solo velas cerradas antes de calcular indicadores.
+- Régimen 4H: exige EMA20/EMA50 alineadas, cierre del lado correcto de EMA20 y pendiente EMA50 a favor.
+- Acción del precio 15M: cuerpo direccional, cierre cerca del extremo favorable y límite de vela excesivamente extendida.
+- Filtro anti-FOMO: no alertar si el cierre queda a más de 1.25 ATR15 de EMA20.
+- Niveles: pivotes 2+2 confirmados en 1H, búsqueda de resistencia (LONG) o soporte (SHORT) opuesto y espacio mínimo para no entrar directamente contra una barrera cercana.
+- Puntuación mínima elevada de 65 a 75; volumen reducido a evidencia contextual, no se trata como flujo institucional.
+- Las PREALERTAS del monitor se guardan internamente y dejan de enviarse a Telegram. Se notifica solo la confirmación; se evita duplicar una alerta clásica y una del monitor en la misma vela.
+- Cooldown de 60 minutos por símbolo y dirección para las alertas clásicas.
+- La V7 original en `main` sigue intacta; este refuerzo vive solo en `v7-integrada-ob-retest`.
+
+### Limitaciones deliberadas
+- Los niveles se infieren de OHLCV; no son órdenes reales del libro.
+- La psicología/FOMO se aproxima con extensión del precio y reacción en niveles; el bot no puede conocer las intenciones individuales.
+- No se activa un filtro de spread/profundidad hasta verificar el endpoint de order book de Bitunix y probar sus datos reales.
+- Estos filtros son hipótesis de selección; deben validarse con backtest cronológico, comisiones, slippage y datos fuera de muestra antes de afirmar mejora de rentabilidad.
