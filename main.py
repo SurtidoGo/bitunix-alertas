@@ -1191,6 +1191,7 @@ def main():
     )
     eventos_enviados = 0
     confirmaciones_zona = set()
+    cooldowns = estado.setdefault("alert_cooldowns", {})
     for evento in eventos_zonas:
         zona_estado = estado.setdefault("zone_monitor", {})
         registro = zona_estado.setdefault(evento["state_key"], {})
@@ -1198,9 +1199,17 @@ def main():
         if evento["stage"] == "PREALERTA":
             registro.update(evento["state_patch"])
             continue
+        clave_evento = f"{evento['symbol']}_{evento['side']}"
+        ahora_evento = int(time.time() * 1000)
+        ultimo_evento = int(cooldowns.get(clave_evento, 0) or 0)
+        if ahora_evento - ultimo_evento < COOLDOWN_ALERTA_MS:
+            # Marcar la zona como procesada evita que reaparezca al terminar el cooldown.
+            registro.update(evento["state_patch"])
+            continue
         if enviar_telegram(crear_mensaje_evento(evento)):
             eventos_enviados += 1
             registro.update(evento["state_patch"])
+            cooldowns[clave_evento] = ahora_evento
             confirmaciones_zona.add((
                 evento["symbol"], evento["side"], evento["candle_id"]
             ))
@@ -1235,7 +1244,6 @@ def main():
         if (simbolo, señal["side"], señal["candle_id"]) in confirmaciones_zona:
             continue
         ahora_alerta = int(time.time() * 1000)
-        cooldowns = estado.setdefault("alert_cooldowns", {})
         ultimo_aviso = int(cooldowns.get(clave, 0) or 0)
         if ahora_alerta - ultimo_aviso < COOLDOWN_ALERTA_MS:
             continue
