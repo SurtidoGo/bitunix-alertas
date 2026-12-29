@@ -2,8 +2,6 @@
 name: Bitunix Scanner V7
 
 on:
-  schedule:
-      - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
