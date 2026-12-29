@@ -71,6 +71,14 @@ def normalize_timestamp(value):
     return stamp
 
 
+def utc_iso_from_ms(value):
+    """Format an exchange candle time safely, normalizing its epoch unit again
+    at the final datetime boundary. This protects against upstream unit drift.
+    """
+    stamp_ms = normalize_timestamp(value)
+    return datetime.fromtimestamp(stamp_ms / 1000.0, timezone.utc).isoformat()
+
+
 def fetch_klines(symbol, interval, count, end_ms):
     step = INTERVAL_MS[interval]
     rows = []
@@ -243,14 +251,14 @@ def measure_trade(m15, entry_index, side, entry, atr, signal_time, symbol, varia
         "symbol": symbol,
         "variant": variant,
         "side": side,
-        "signal_time_utc": datetime.fromtimestamp(signal_time / 1000, timezone.utc).isoformat(),
-        "entry_time_utc": datetime.fromtimestamp(int(m15.iloc[entry_index].time) / 1000, timezone.utc).isoformat(),
+        "signal_time_utc": utc_iso_from_ms(signal_time),
+        "entry_time_utc": utc_iso_from_ms(m15.iloc[entry_index].time),
         "entry": entry,
         "atr15": atr,
         "stop": stop,
         "target": target,
         "exit_price": exit_price,
-        "exit_time_utc": datetime.fromtimestamp(exit_time / 1000, timezone.utc).isoformat(),
+        "exit_time_utc": utc_iso_from_ms(exit_time),
         "result": result,
         "gross_R": gross_r,
         "cost_R": cost_r,
@@ -314,9 +322,7 @@ def backtest_symbol(item, start_ms, end_ms, days):
                     entry = float(m15.iloc[entry_index].open)
                     trade = measure_trade(m15, entry_index, side, entry, confirm_atr, signal_time, symbol, variant)
                     if trade:
-                        trade["retest_confirm_time_utc"] = datetime.fromtimestamp(
-                            int(m15.iloc[confirm_index].time) + INTERVAL_MS["15m"], timezone.utc
-                        ).isoformat()
+                        trade["retest_confirm_time_utc"] = utc_iso_from_ms(int(m15.iloc[confirm_index].time) + INTERVAL_MS["15m"])
                         rows[variant].append(trade)
                         next_allowed[variant] = entry_index + HORIZON_BARS
         combined = [trade for trades in rows.values() for trade in trades]
@@ -331,7 +337,7 @@ def backtest_symbol(item, start_ms, end_ms, days):
         }
         return combined, status
     except Exception as exc:
-        logging.warning("%s: %s", symbol, exc)
+        logging.exception("%s: processing failed", symbol)
         return [], {"symbol": symbol, "status": "error", "error": str(exc)[:250]}
 
 
