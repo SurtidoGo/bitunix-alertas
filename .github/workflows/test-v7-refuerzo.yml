@@ -1,0 +1,30 @@
+name: V7 Refuerzo - pruebas aisladas
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/test-v7-refuerzo.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código V7 reforzado
+        uses: actions/checkout@v4
+        with:
+          ref: v7-integrada-ob-retest
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+      - name: Compilar módulos
+        run: python -m py_compile main.py oro_giro.py monitor_ob_retest.py strategy_filters.py
+      - name: Ejecutar pruebas
+        run: python -m unittest discover -s tests -v
