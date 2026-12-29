@@ -40,6 +40,8 @@ jobs:
         run: pip install -r requirements.txt
       - name: Comprobar sintaxis
         run: python -m py_compile main.py oro_giro.py monitor_ob_retest.py
+      - name: Pruebas de patrones y monitor
+        run: python -m unittest discover -s tests -v
       - name: Ejecutar escáner
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
