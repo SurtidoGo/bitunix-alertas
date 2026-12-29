@@ -916,9 +916,11 @@ def analizar_simbolo(mercado):
         accion_ok, accion_label = calidad_accion_precio(m15, lado, atr15)
         nivel_opuesto = nivel_opuesto_mas_cercano(h1, precio, lado, atr1h)
         distancia_nivel = nivel_opuesto["distance_atr"]
+        # Un nivel que ya rechazó el precio varias veces se trata como barrera más fuerte.
+        margen_nivel = 0.75 if nivel_opuesto["touches"] >= 2 else 0.45
         espacio_suficiente = (
             distancia_nivel is None
-            or distancia_nivel >= max(0.45, (atr15 * 1.25) / atr1h)
+            or distancia_nivel >= max(margen_nivel, (atr15 * 1.25) / atr1h)
         )
 
         # Evitar perseguir movimientos ya extendidos desde la EMA20.
@@ -1078,6 +1080,7 @@ def analizar_simbolo(mercado):
             "volume24": mercado["volume24"],
             "evidence": evidencias,
             "opposite_level": nivel_opuesto["level"],
+            "opposite_level_touches": nivel_opuesto["touches"],
             "opposite_level_distance_atr": distancia_nivel,
             "price_action": accion_label,
             "oro_giro": oro_giro
@@ -1134,7 +1137,8 @@ def crear_mensaje(s):
         f"OB: {s['ob']} · FVG: {s['fvg']}\n"
         f"Liquidez: {s['liquidity']}\n"
         f"Nivel opuesto: {s.get('opposite_level') if s.get('opposite_level') is not None else 'No detectado'} · "
-        f"Distancia: {s.get('opposite_level_distance_atr') if s.get('opposite_level_distance_atr') is not None else 'N/D'} ATR\n"
+        f"Distancia: {s.get('opposite_level_distance_atr') if s.get('opposite_level_distance_atr') is not None else 'N/D'} ATR · "
+        f"Toques: {s.get('opposite_level_touches', 0)}\n"
         f"Acción del precio: {s.get('price_action', 'N/D')}\n"
         f"Volumen 1H: {s['volume_ratio']:.2f}x\n"
         f"{presion_texto}\n"
