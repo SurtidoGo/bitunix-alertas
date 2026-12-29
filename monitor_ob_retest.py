@@ -119,6 +119,7 @@ def _analizar_uno(item, obtener_velas, zona_horaria, ahora_ms):
         dominancia = _dominancia_sesion(m15, zona_horaria)
         actual = m15.iloc[-1]
         anterior = m15.iloc[-2]
+        previa_anterior = m15.iloc[-3]
         atr = max(float(actual["atr"]), 1e-12)
         candle_id = str(int(actual["time"]))
         volume_ratio = float(actual.get("vol_ratio", 1.0))
@@ -135,13 +136,23 @@ def _analizar_uno(item, obtener_velas, zona_horaria, ahora_ms):
             side = "LONG" if long_side else "SHORT"
             boundary = zona["high"] if long_side else zona["low"]
 
-            def rompe(v):
+            def rompe(v, cierre_previo):
                 close = float(v["close"])
                 open_ = float(v["open"])
                 body = abs(close - open_)
                 if long_side:
-                    return close > zona["high"] and close > open_ and body >= atr * 0.25
-                return close < zona["low"] and close < open_ and body >= atr * 0.25
+                    return (
+                        cierre_previo <= zona["high"]
+                        and close > zona["high"]
+                        and close > open_
+                        and body >= atr * 0.25
+                    )
+                return (
+                    cierre_previo >= zona["low"]
+                    and close < zona["low"]
+                    and close < open_
+                    and body >= atr * 0.25
+                )
 
             registro = None
             # Buscar el registro de zona anterior lo hace el llamador mediante estado.
@@ -161,8 +172,8 @@ def _analizar_uno(item, obtener_velas, zona_horaria, ahora_ms):
                 "open": float(actual["open"]),
                 "close": float(actual["close"]),
                 "atr": atr,
-                "breaks_now": rompe(actual),
-                "previous_breaks": rompe(anterior),
+                "breaks_now": rompe(actual, float(anterior["close"])),
+                "previous_breaks": rompe(anterior, float(previa_anterior["close"])),
                 "previous_candle_id": str(int(anterior["time"])),
                 "boundary": boundary
             })
