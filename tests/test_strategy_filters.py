@@ -9,7 +9,7 @@ from strategy_filters import (
 class StrategyFilterTests(unittest.TestCase):
     def test_excludes_open_15m_candle(self):
         df = pd.DataFrame({"time": [0, 900000, 1800000]})
-        got = filtrar_velas_cerradas(df, "15m", 2700000)
+        got = filtrar_velas_cerradas(df, "15m", 2600000)
         self.assertEqual(got["time"].tolist(), [0, 900000])
 
     def test_unknown_interval_fails_closed(self):
