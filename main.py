@@ -682,10 +682,14 @@ def detectar_ob(df, lado):
 
             posteriores = df.iloc[i + 2:]
 
-            if len(posteriores) and (
-                posteriores["close"].min() < inferior
-            ):
-                continue
+            if len(posteriores):
+                mitigado = (
+                    (posteriores["low"] <= superior)
+                    & (posteriores["high"] >= inferior)
+                ).any()
+                invalidado = posteriores["close"].min() < inferior
+                if mitigado or invalidado:
+                    continue
 
             return (inferior, superior)
 
@@ -701,10 +705,14 @@ def detectar_ob(df, lado):
 
             posteriores = df.iloc[i + 2:]
 
-            if len(posteriores) and (
-                posteriores["close"].max() > superior
-            ):
-                continue
+            if len(posteriores):
+                mitigado = (
+                    (posteriores["high"] >= inferior)
+                    & (posteriores["low"] <= superior)
+                ).any()
+                invalidado = posteriores["close"].max() > superior
+                if mitigado or invalidado:
+                    continue
 
             return (inferior, superior)
 
