@@ -13,7 +13,7 @@ import numpy as np
 
 from oro_giro import analizar_giro_tendencia
 from monitor_ob_retest import escanear_eventos, crear_mensaje_evento
-from strategy_filters import (filtrar_velas_cerradas, validar_regimen_4h, calidad_accion_precio, nivel_opuesto_mas_cercano)
+from strategy_filters import (filtrar_velas_cerradas, validar_regimen_4h, calidad_accion_precio, nivel_opuesto_mas_cercano, evaluar_libro_ordenes)
 
 
 # ============================================================
@@ -990,6 +990,15 @@ def analizar_simbolo(mercado):
         ):
             return None
 
+        # Comprobar liquidez ejecutable real en el libro top-5 de Bitunix.
+        libro_datos = get_json(
+            "/api/v1/futures/market/depth",
+            {"symbol": simbolo, "limit": "5"}
+        )
+        libro = evaluar_libro_ordenes(libro_datos)
+        if libro is None or not libro["valid"]:
+            return None
+
         vela = m15.iloc[-1]
         cierre_confirmacion = float(vela["close"])
         ema20 = float(vela["ema20"])
@@ -1091,6 +1100,9 @@ def analizar_simbolo(mercado):
             "opposite_level_touches": nivel_opuesto["touches"],
             "opposite_level_distance_atr": distancia_nivel,
             "price_action": accion_label,
+            "orderbook_spread_pct": libro["spread_pct"],
+            "orderbook_bid_depth": libro["bid_depth_usdt"],
+            "orderbook_ask_depth": libro["ask_depth_usdt"],
             "oro_giro": oro_giro
         }
 
@@ -1148,6 +1160,9 @@ def crear_mensaje(s):
         f"Distancia: {s.get('opposite_level_distance_atr') if s.get('opposite_level_distance_atr') is not None else 'N/D'} ATR · "
         f"Toques: {s.get('opposite_level_touches', 0)}\n"
         f"Acción del precio: {s.get('price_action', 'N/D')}\n"
+        f"Spread libro: {s.get('orderbook_spread_pct', 0):.3f}% · "
+        f"Profundidad bid/ask: {s.get('orderbook_bid_depth', 0):.0f}/"
+        f"{s.get('orderbook_ask_depth', 0):.0f} USDT\n"
         f"Volumen 1H: {s['volume_ratio']:.2f}x\n"
         f"{presion_texto}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
