@@ -1,0 +1,28 @@
+name: Donchian regression tests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/test-donchian.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  timestamp-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: backtest-donchian-10d
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install requests pandas numpy
+      - name: Compile
+        run: python -m py_compile backtest_donchian_10d.py
+      - name: Run timestamp regression tests
+        run: python -m unittest discover -s tests -p "test_donchian_timestamps.py" -v
