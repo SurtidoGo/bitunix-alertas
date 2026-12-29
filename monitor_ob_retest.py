@@ -196,9 +196,6 @@ def _detectar_doble_techo_suelo(df):
                     "volume_ratio": float(actual.get("vol_ratio", 1.0)),
                     "candle_id": str(int(actual["time"]))
                 }
-        if recientes_low:
-            break
-
     return None
 
 
