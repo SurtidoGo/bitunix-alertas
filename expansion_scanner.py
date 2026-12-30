@@ -19,6 +19,10 @@ MIN_QUOTE_VOL = float(os.getenv("EXPANSION_MIN_QUOTE_VOL", "150000"))
 MAX_WORKERS = 5
 TIMEOUT = 15
 COOLDOWN_HOURS = 6
+MAX_ALERTS_TOTAL = 6
+MAX_ALERTS_PER_SIDE = 3
+DEFAULT_EXCLUDED_BASES = "XAU,XAG,PAXG,QQQ,SPY,INTC,NVDA,TSLA,AAPL,AMZN,META,MSFT,GOOGL,COIN,MSTR"
+EXCLUDED_BASES = {x.strip().upper() for x in os.getenv("EXPANSION_EXCLUDED_BASES", DEFAULT_EXCLUDED_BASES).split(",") if x.strip()}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 session = requests.Session()
@@ -106,17 +110,32 @@ def market_universe():
     tickers = api_get("/api/v1/futures/market/tickers")
     if not isinstance(contracts, list) or not isinstance(tickers, list):
         return []
-    open_symbols = {x.get("symbol") for x in contracts if x.get("symbolStatus") == "OPEN"}
+    contract_by_symbol = {
+        x.get("symbol"): x for x in contracts
+        if x.get("symbolStatus") == "OPEN"
+        and str(x.get("quote", "")).upper() == "USDT"
+    }
     rows = []
+    excluded_count = 0
     for t in tickers:
         symbol = t.get("symbol")
+        contract = contract_by_symbol.get(symbol)
+        if not contract:
+            continue
+        base = str(contract.get("base") or "").upper()
+        # Exclude tokenized equities, indices and precious-metal references from
+        # this crypto-expansion radar; the blocklist is configurable per workflow.
+        if not base or base in EXCLUDED_BASES:
+            excluded_count += 1
+            continue
         try:
             qv = float(t.get("quoteVol") or 0)
             price = float(t.get("lastPrice") or 0)
         except (TypeError, ValueError):
             continue
-        if symbol in open_symbols and symbol and price > 0 and qv >= MIN_QUOTE_VOL:
-            rows.append({"symbol": symbol, "price": price, "quoteVol24": qv})
+        if symbol and price > 0 and qv >= MIN_QUOTE_VOL:
+            rows.append({"symbol": symbol, "base": base, "price": price, "quoteVol24": qv})
+    logging.info("Excluidos por filtro de activos no cripto/lista: %d", excluded_count)
     rows.sort(key=lambda x: x["quoteVol24"], reverse=True)
     return rows[:MAX_SYMBOLS]
 
@@ -379,6 +398,26 @@ def format_alert(s):
     )
 
 
+def select_alert_candidates(results, max_total=MAX_ALERTS_TOTAL, max_per_side=MAX_ALERTS_PER_SIDE):
+    """Select a balanced shortlist, retaining only the strongest side per symbol."""
+    best_by_symbol = {}
+    for row in sorted(results, key=lambda x: x["score"], reverse=True):
+        best_by_symbol.setdefault(row["symbol"], row)
+    eligible = [
+        row for row in best_by_symbol.values()
+        if row["score"] >= 72 and row["status"] == "PREEXPANSION"
+    ]
+    selected = []
+    counts = {"LONG": 0, "SHORT": 0}
+    for side in ("LONG", "SHORT"):
+        for row in eligible:
+            if row["side"] == side and counts[side] < max_per_side:
+                selected.append(row)
+                counts[side] += 1
+    selected.sort(key=lambda x: x["score"], reverse=True)
+    return selected[:max_total]
+
+
 def main():
     logging.info("Iniciando RADAR DE EXPANSIONES")
     if not TOKEN or not CHAT_ID:
@@ -400,12 +439,16 @@ def main():
     for rank, row in enumerate(results[:25], 1):
         row["rank"] = rank
         append_history(row)
-    # Only alert the best early candidates; no spam for the entire watchlist.
+    # Balanced shortlist: up to 3 LONG and 3 SHORT, never duplicate one symbol
+    # with contradictory directions in the same Telegram batch.
     sent = 0
     now = time.time()
-    for row in results:
-        if row["score"] < 72 or row["status"] != "PREEXPANSION":
-            continue
+    shortlist = select_alert_candidates(results)
+    logging.info("Candidatas elegibles equilibradas: %d (LONG %d | SHORT %d)",
+                 len(shortlist),
+                 sum(1 for x in shortlist if x["side"] == "LONG"),
+                 sum(1 for x in shortlist if x["side"] == "SHORT"))
+    for row in shortlist:
         key = row["symbol"] + "_" + row["side"]
         previous = state.get(key, {})
         last_sent = float(previous.get("sent_at", 0))
@@ -415,8 +458,6 @@ def main():
         if telegram(format_alert(row)):
             state[key] = {"sent_at": now, "candle_id": row["candle_id"], "score": row["score"]}
             sent += 1
-        if sent >= 5:
-            break
     save_state(state)
     logging.info("Fin: %d símbolos | %d setups | %d alertas Telegram", len(universe), len(results), sent)
 
