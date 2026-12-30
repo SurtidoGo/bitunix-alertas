@@ -1,4 +1,4 @@
-name: Bitunix Scanner Diario
+name: Bitunix Radar de Expansiones
 
 on:
   schedule:
@@ -13,11 +13,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  scanner-diario:
+  radar-expansiones:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
-      - name: Descargar estrategia Diario
+      - name: Descargar código Diario
         uses: actions/checkout@v4
         with:
           ref: Diario
@@ -25,19 +25,31 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Restaurar estado independiente de Diario
+      - name: Restaurar estado e historial del radar
         uses: actions/cache@v4
         with:
-          path: scanner_state.json
-          key: bitunix-diario-state-${{ github.run_id }}
+          path: |
+            expansion_state.json
+            expansion_candidates.jsonl
+          key: bitunix-expansion-state-${{ github.run_id }}
           restore-keys: |
-            bitunix-diario-state-
+            bitunix-expansion-state-
       - name: Instalar dependencias
         run: pip install -r requirements.txt
       - name: Comprobar sintaxis
-        run: python -m py_compile main.py oro_giro.py
-      - name: Ejecutar V7 de Diario y enviar señales a Telegram
+        run: python -m py_compile expansion_scanner.py
+      - name: Ejecutar radar y enviar alertas al canal Telegram
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python main.py
+          EXPANSION_MAX_SYMBOLS: "100"
+          EXPANSION_MIN_QUOTE_VOL: "150000"
+        run: python expansion_scanner.py
+      - name: Archivar ranking de candidatas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: expansion-candidates-${{ github.run_id }}
+          path: expansion_candidates.jsonl
+          if-no-files-found: ignore
+          retention-days: 90
