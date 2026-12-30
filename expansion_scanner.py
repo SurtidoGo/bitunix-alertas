@@ -76,6 +76,31 @@ def append_history(row):
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def prune_history(days=30):
+    """Remove candidate-history rows older than the retention window."""
+    cutoff = time.time() - days * 86400
+    if not os.path.exists(HISTORY_FILE):
+        return
+    kept = []
+    try:
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                    created = row.get("created")
+                    if created:
+                        stamp = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
+                        if stamp >= cutoff:
+                            kept.append(json.dumps(row, ensure_ascii=False))
+                except (ValueError, TypeError, json.JSONDecodeError):
+                    continue
+        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+            if kept:
+                f.write("\\n".join(kept) + "\\n")
+    except OSError as exc:
+        logging.warning("No se pudo depurar historial: %s", exc)
+
+
 def market_universe():
     contracts = api_get("/api/v1/futures/market/trading_pairs")
     tickers = api_get("/api/v1/futures/market/tickers")
