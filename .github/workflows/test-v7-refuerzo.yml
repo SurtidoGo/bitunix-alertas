@@ -42,3 +42,5 @@ jobs:
 # Re-run after adding verified Bitunix order-book gate.
 
 # Re-run after applying order-book gate to both alert engines.
+
+# Regression: round levels, book depth/spread, and partial FVG mitigation.
