@@ -4,7 +4,7 @@ import pandas as pd
 
 from expansion_scanner import (
     add_indicators, compression_metrics, macd_context,
-    pressure_proxy, defended_levels, score_side
+    pressure_proxy, defended_levels, score_side, select_alert_candidates
 )
 
 
@@ -49,6 +49,23 @@ class ExpansionScannerTests(unittest.TestCase):
         level, hits = defended_levels(df, "LONG")
         self.assertGreaterEqual(level, 0)
         self.assertGreaterEqual(hits, 0)
+
+    def test_alert_selection_balances_long_and_short_and_deduplicates_symbols(self):
+        rows = [
+            {"symbol": "AUSDT", "side": "SHORT", "score": 99, "status": "PREEXPANSION"},
+            {"symbol": "BUSDT", "side": "SHORT", "score": 96, "status": "PREEXPANSION"},
+            {"symbol": "CUSDT", "side": "SHORT", "score": 94, "status": "PREEXPANSION"},
+            {"symbol": "DUSDT", "side": "SHORT", "score": 93, "status": "PREEXPANSION"},
+            {"symbol": "EUSDT", "side": "LONG", "score": 92, "status": "PREEXPANSION"},
+            {"symbol": "FUSDT", "side": "LONG", "score": 90, "status": "PREEXPANSION"},
+            {"symbol": "GUSDT", "side": "LONG", "score": 88, "status": "PREEXPANSION"},
+            {"symbol": "AUSDT", "side": "LONG", "score": 80, "status": "PREEXPANSION"},
+        ]
+        selected = select_alert_candidates(rows, max_total=6, max_per_side=3)
+        self.assertEqual(sum(x["side"] == "LONG" for x in selected), 3)
+        self.assertEqual(sum(x["side"] == "SHORT" for x in selected), 3)
+        self.assertEqual(len({x["symbol"] for x in selected}), 6)
+        self.assertNotIn(("AUSDT", "LONG"), {(x["symbol"], x["side"]) for x in selected})
 
     def test_weekly_context_can_be_missing(self):
         h1 = make_frame()
