@@ -177,14 +177,22 @@ def defended_levels(df, side, window=40):
     highs = base["high"].to_numpy(dtype=float)
     closes = base["close"].to_numpy(dtype=float)
     if side == "LONG":
-        level = float(np.quantile(lows, 0.15))
-        hits = np.where(np.abs(lows - level) <= tol)[0]
-        defended = sum(1 for i in hits if closes[i] > level + tol * 0.15)
-        return level, int(defended)
-    level = float(np.quantile(highs, 0.85))
-    hits = np.where(np.abs(highs - level) <= tol)[0]
-    defended = sum(1 for i in hits if closes[i] < level - tol * 0.15)
-    return level, int(defended)
+        # Cluster nearby swing lows; select the support zone with the most
+        # separate candle tests, rather than assuming a quantile is a level.
+        best_level, best_hits = 0.0, 0
+        for candidate in lows:
+            hits = np.where(np.abs(lows - candidate) <= tol)[0]
+            defended_hits = [i for i in hits if closes[i] > candidate + tol * 0.10]
+            if len(defended_hits) > best_hits:
+                best_level, best_hits = float(candidate), len(defended_hits)
+        return best_level, int(best_hits)
+    best_level, best_hits = 0.0, 0
+    for candidate in highs:
+        hits = np.where(np.abs(highs - candidate) <= tol)[0]
+        defended_hits = [i for i in hits if closes[i] < candidate - tol * 0.10]
+        if len(defended_hits) > best_hits:
+            best_level, best_hits = float(candidate), len(defended_hits)
+    return best_level, int(best_hits)
 
 
 def compression_metrics(df, window=24):
