@@ -1,0 +1,43 @@
+name: Bitunix Scanner Diario
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bitunix-scanner-diario
+  cancel-in-progress: false
+
+jobs:
+  scanner-diario:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Descargar estrategia Diario
+        uses: actions/checkout@v4
+        with:
+          ref: Diario
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Restaurar estado independiente de Diario
+        uses: actions/cache@v4
+        with:
+          path: scanner_state.json
+          key: bitunix-diario-state-${{ github.run_id }}
+          restore-keys: |
+            bitunix-diario-state-
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+      - name: Comprobar sintaxis
+        run: python -m py_compile main.py oro_giro.py
+      - name: Ejecutar V7 de Diario y enviar señales a Telegram
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python main.py
