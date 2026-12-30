@@ -58,6 +58,7 @@ La rama activa de desarrollo es `v7-integrada-ob-retest`. La rama `main` conserv
 - Bitunix documenta el libro de órdenes Futures en `/api/v1/futures/market/depth`, con niveles de precio y cantidad; el escáner usa top-5 para estimar spread y profundidad.
 - La investigación sobre atención y volatilidad en cripto encuentra asociación entre atención del inversor y mayor volatilidad; la evidencia sobre FOMO/herding apoya tratar movimientos extendidos y rupturas tardías con cautela, no asumir que todo impulso continuará.
 - La evidencia sobre presión alrededor de números redondos respalda mostrar esos niveles como barreras psicológicas potenciales, no como soportes/resistencias garantizados.
+- Un estudio intradía de soportes/resistencias encontró que niveles con más rebotes previos tendían a rebotar más, pero su capacidad se degradaba con el tiempo; por eso el escáner usa pivotes recientes y no trata los niveles antiguos como eternos.
 - El desequilibrio real de flujo de órdenes requiere datos de operaciones/libro a lo largo del tiempo; una foto instantánea del libro no demuestra presión institucional. Por eso el libro se usa para calidad de ejecución y no para predecir dirección.
 
 Referencias de investigación y documentación:
@@ -67,6 +68,7 @@ Referencias de investigación y documentación:
 - Wen, Bouri, Xu & Zhao (2022), *Intraday return predictability in the cryptocurrency markets: Momentum, reversal, or both*.
 - Wang et al. (2023), *FoMO in the Bitcoin market: Revisiting and factors*.
 - Han & Lee (2026), *Buy-sell imbalances on and around round numbers in cryptocurrencies*.
+- Chung & Bellotti (2021), *Evidence and Behaviour of Support and Resistance Levels in Financial Time Series* (estudio intradía general, no prueba específica para Bitunix ni para esta estrategia).
 - Silantyev (2019), *Order flow analysis of cryptocurrency markets*.
 
 Nota: estos estudios justifican qué variables merece la pena observar, no demuestran que los filtros de esta implementación sean rentables en 15 minutos. La validación decisiva será cronológica y fuera de muestra.
