@@ -364,6 +364,7 @@ def main():
     if not universe:
         return
     state = load_state()
+    prune_history(days=30)
     results = []
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         futures = [pool.submit(analyze_symbol, item) for item in universe]
@@ -371,7 +372,7 @@ def main():
             results.extend(future.result())
     results.sort(key=lambda x: x["score"], reverse=True)
     # Log the full ranked board every run so later research can evaluate early candidates.
-    for rank, row in enumerate(results, 1):
+    for rank, row in enumerate(results[:25], 1):
         row["rank"] = rank
         append_history(row)
     # Only alert the best early candidates; no spam for the entire watchlist.
