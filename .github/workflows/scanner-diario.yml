@@ -36,8 +36,10 @@ jobs:
             bitunix-expansion-state-
       - name: Instalar dependencias
         run: pip install -r requirements.txt
-      - name: Comprobar sintaxis
-        run: |\n          python -m py_compile expansion_scanner.py\n          python -m unittest discover -s tests -p "test_expansion_scanner.py"
+      - name: Comprobar sintaxis y pruebas del radar
+        run: |
+          python -m py_compile expansion_scanner.py
+          python -m unittest discover -s tests -p "test_expansion_scanner.py"
       - name: Ejecutar radar y enviar alertas al canal Telegram
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
