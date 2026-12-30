@@ -1230,6 +1230,21 @@ def main():
             # Marcar la zona como procesada evita que reaparezca al terminar el cooldown.
             registro.update(evento["state_patch"])
             continue
+
+        # El monitor de retesteos también debe respetar el régimen 4H.
+        h4_evento = obtener_velas(evento["symbol"], "4h")
+        if (
+            h4_evento is None
+            or direccion(h4_evento) != evento["side"]
+            or not validar_regimen_4h(h4_evento, evento["side"])
+        ):
+            logging.info(
+                "%s: evento %s bloqueado por régimen 4H",
+                evento["symbol"], evento["side"]
+            )
+            registro.update(evento["state_patch"])
+            continue
+
         libro_evento = evaluar_libro_ordenes(get_json(
             "/api/v1/futures/market/depth",
             {"symbol": evento["symbol"], "limit": "5"}
