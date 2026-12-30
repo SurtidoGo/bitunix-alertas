@@ -625,7 +625,11 @@ def detectar_fvg(df, lado):
 
             zona = df.iloc[i + 2:]
 
-            if len(zona) and zona["low"].min() <= inferior:
+            # Cualquier entrada posterior al hueco ya lo mitiga parcialmente.
+            if len(zona) and (
+                (zona["low"] <= superior)
+                & (zona["high"] >= inferior)
+            ).any():
                 continue
 
             return (inferior, superior)
@@ -642,7 +646,11 @@ def detectar_fvg(df, lado):
 
             zona = df.iloc[i + 2:]
 
-            if len(zona) and zona["high"].max() >= superior:
+            # Cualquier entrada posterior al hueco ya lo mitiga parcialmente.
+            if len(zona) and (
+                (zona["high"] >= inferior)
+                & (zona["low"] <= superior)
+            ).any():
                 continue
 
             return (inferior, superior)
@@ -1098,6 +1106,7 @@ def analizar_simbolo(mercado):
             "evidence": evidencias,
             "opposite_level": nivel_opuesto["level"],
             "opposite_level_touches": nivel_opuesto["touches"],
+            "opposite_level_kind": nivel_opuesto.get("kind", "PIVOTE"),
             "opposite_level_distance_atr": distancia_nivel,
             "price_action": accion_label,
             "orderbook_spread_pct": libro["spread_pct"],
