@@ -57,7 +57,7 @@ def calidad_accion_precio(df, lado, atr):
 
 def nivel_opuesto_mas_cercano(df, precio, lado, atr):
     """Detecta pivotes confirmados 2+2 y devuelve la barrera contraria más cercana."""
-    if df is None or len(df) < 20 or atr <= 0:
+    if df is None or len(df) < 20 or atr <= 0 or precio <= 0:
         return {"level": None, "distance_atr": None, "touches": 0}
     pivotes = []
     inicio = max(2, len(df) - 100)
@@ -72,8 +72,31 @@ def nivel_opuesto_mas_cercano(df, precio, lado, atr):
     tipo = "R" if lado == "LONG" else "S"
     candidatos = [(p, i) for t, p, i in pivotes if t == tipo and
                   (p > precio if lado == "LONG" else p < precio)]
+
+    # Los números redondos también concentran órdenes y decisiones psicológicas.
+    magnitud = 10 ** math.floor(math.log10(precio))
+    if lado == "LONG":
+        psicologico = (math.floor(precio / magnitud) + 1) * magnitud
+    else:
+        psicologico = (math.ceil(precio / magnitud) - 1) * magnitud
+    psicologico_resultado = None
+    if psicologico > 0 and (
+        (lado == "LONG" and psicologico > precio)
+        or (lado == "SHORT" and psicologico < precio)
+    ):
+        psicologico_resultado = {
+            "level": float(psicologico),
+            "distance_atr": float(abs(psicologico - precio) / atr),
+            "touches": 0,
+            "kind": "NIVEL PSICOLÓGICO"
+        }
+
     if not candidatos:
-        return {"level": None, "distance_atr": None, "touches": 0}
+        return psicologico_resultado or {
+            "level": None, "distance_atr": None, "touches": 0,
+            "kind": "SIN NIVEL"
+        }
+
     tolerancia = max(atr * 0.22, abs(precio) * 0.001)
     agrupados = []
     for nivel, indice in candidatos:
@@ -88,26 +111,8 @@ def nivel_opuesto_mas_cercano(df, precio, lado, atr):
             ) / len(grupo["indices"])
     elegido = min(agrupados, key=lambda g: abs(g["level"] - precio))
     distancia = abs(elegido["level"] - precio) / atr
-
-    # Los números redondos también concentran órdenes y decisiones psicológicas.
-    # En activos baratos, la escala se adapta al orden decimal del propio precio.
-    magnitud = 10 ** math.floor(math.log10(precio))
-    if lado == "LONG":
-        psicologico = (math.floor(precio / magnitud) + 1) * magnitud
-    else:
-        psicologico = (math.ceil(precio / magnitud) - 1) * magnitud
-    if psicologico > 0 and (
-        (lado == "LONG" and psicologico > precio)
-        or (lado == "SHORT" and psicologico < precio)
-    ):
-        distancia_psico = abs(psicologico - precio) / atr
-        if distancia_psico < distancia:
-            return {
-                "level": float(psicologico),
-                "distance_atr": float(distancia_psico),
-                "touches": 0,
-                "kind": "NIVEL PSICOLÓGICO"
-            }
+    if psicologico_resultado and psicologico_resultado["distance_atr"] < distancia:
+        return psicologico_resultado
 
     return {
         "level": float(elegido["level"]),
