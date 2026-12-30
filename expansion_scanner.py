@@ -137,6 +137,8 @@ def add_indicators(df):
 
 
 def macd_context(df):
+    if df is None or len(df) < 5:
+        return {"bias": "SIN DATOS", "improving": False, "hist": 0.0, "slope": 0.0, "available": False}
     h = df["macd_hist"].tail(5).to_numpy(dtype=float)
     if len(h) < 5:
         return {"bias": "NEUTRAL", "improving": False, "hist": 0.0, "slope": 0.0}
@@ -144,7 +146,7 @@ def macd_context(df):
     hist = float(h[-1])
     bias = "ALCISTA" if hist > 0 else "BAJISTA" if hist < 0 else "NEUTRAL"
     # Improving means momentum is moving upward, including a bearish histogram contracting toward zero.
-    return {"bias": bias, "improving": slope > 0, "hist": hist, "slope": slope}
+    return {"bias": bias, "improving": slope > 0, "hist": hist, "slope": slope, "available": True}
 
 
 def pressure_proxy(df):
@@ -250,8 +252,8 @@ def score_side(symbol, price, qv24, h1, h4, d1, w1, side):
         if pressure["change"] >= 2.5: points += 8; evidence.append("presión girando hacia compradores")
         if md["improving"]: points += 7; evidence.append("MACD diario mejorando")
         if md["bias"] == "ALCISTA": points += 4
-        if mw["improving"]: points += 6; evidence.append("MACD semanal mejorando")
-        if mw["bias"] == "ALCISTA": points += 4
+        if mw["available"] and mw["improving"]: points += 6; evidence.append("MACD semanal mejorando")
+        if mw["available"] and mw["bias"] == "ALCISTA": points += 4
         dist = max(0.0, (c4["high"] - price) / price * 100)
         near_edge = dist <= max(1.5, c4["atr"] / price * 100 * 1.5)
         if near_edge: points += 8; evidence.append("cerca de resistencia de la base")
@@ -261,8 +263,8 @@ def score_side(symbol, price, qv24, h1, h4, d1, w1, side):
         if pressure["change"] <= -2.5: points += 8; evidence.append("presión girando hacia vendedores")
         if not md["improving"]: points += 7; evidence.append("MACD diario deteriorándose")
         if md["bias"] == "BAJISTA": points += 4
-        if not mw["improving"]: points += 6; evidence.append("MACD semanal deteriorándose")
-        if mw["bias"] == "BAJISTA": points += 4
+        if mw["available"] and not mw["improving"]: points += 6; evidence.append("MACD semanal deteriorándose")
+        if mw["available"] and mw["bias"] == "BAJISTA": points += 4
         dist = max(0.0, (price - c4["low"]) / price * 100)
         near_edge = dist <= max(1.5, c4["atr"] / price * 100 * 1.5)
         if near_edge: points += 8; evidence.append("cerca de soporte de la base")
@@ -298,8 +300,6 @@ def analyze_symbol(item):
                 frames[tf] = None
             elif frames[tf] is None:
                 return []
-        if frames["1w"] is None:
-            frames["1w"] = frames["1d"].copy()
         rows = []
         for side in ("LONG", "SHORT"):
             result = score_side(symbol, item["price"], item["quoteVol24"],
