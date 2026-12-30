@@ -1,5 +1,6 @@
 """Filtros conservadores de velas cerradas, estructura y niveles."""
 import pandas as pd
+import math
 
 INTERVALOS_MS = {
     "1m": 60_000, "5m": 300_000, "15m": 900_000,
@@ -87,10 +88,32 @@ def nivel_opuesto_mas_cercano(df, precio, lado, atr):
             ) / len(grupo["indices"])
     elegido = min(agrupados, key=lambda g: abs(g["level"] - precio))
     distancia = abs(elegido["level"] - precio) / atr
+
+    # Los números redondos también concentran órdenes y decisiones psicológicas.
+    # En activos baratos, la escala se adapta al orden decimal del propio precio.
+    magnitud = 10 ** math.floor(math.log10(precio))
+    if lado == "LONG":
+        psicologico = (math.floor(precio / magnitud) + 1) * magnitud
+    else:
+        psicologico = (math.ceil(precio / magnitud) - 1) * magnitud
+    if psicologico > 0 and (
+        (lado == "LONG" and psicologico > precio)
+        or (lado == "SHORT" and psicologico < precio)
+    ):
+        distancia_psico = abs(psicologico - precio) / atr
+        if distancia_psico < distancia:
+            return {
+                "level": float(psicologico),
+                "distance_atr": float(distancia_psico),
+                "touches": 0,
+                "kind": "NIVEL PSICOLÓGICO"
+            }
+
     return {
         "level": float(elegido["level"]),
         "distance_atr": float(distancia),
-        "touches": len(elegido["indices"])
+        "touches": len(elegido["indices"]),
+        "kind": "PIVOTE"
     }
 
 
