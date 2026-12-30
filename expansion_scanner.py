@@ -224,7 +224,8 @@ def score_side(symbol, price, qv24, h1, h4, d1, w1, side):
     # Primary setup is the 4H/1H base; daily/weekly are context rather than rigid blockers.
     c4 = compression_metrics(h4, 24)
     c1 = compression_metrics(h1, 36)
-    if not c4 or not c1:
+    cd = compression_metrics(d1, 20)
+    if not c4 or not c1 or not cd:
         return None
 
     pressure = pressure_proxy(h1)
@@ -241,6 +242,12 @@ def score_side(symbol, price, qv24, h1, h4, d1, w1, side):
         points += 8; evidence.append("ATR 4H moderándose")
     if c1["atr_ratio"] < 0.82:
         points += 8; evidence.append("compresión 1H")
+    if cd["atr_ratio"] < 0.85:
+        points += 10; evidence.append("volatilidad diaria contraída")
+    if cd["width_pct"] < 25:
+        points += 6; evidence.append("base diaria de rango contenido")
+    if cd["vol_contraction"] < 0.80:
+        points += 4; evidence.append("actividad diaria enfriándose dentro de la base")
     if c4["width_pct"] < 12:
         points += 8; evidence.append("rango 4H estrecho")
     elif c4["width_pct"] < 20:
@@ -262,8 +269,8 @@ def score_side(symbol, price, qv24, h1, h4, d1, w1, side):
         if md["bias"] == "ALCISTA": points += 4
         if mw["available"] and mw["improving"]: points += 6; evidence.append("MACD semanal mejorando")
         if mw["available"] and mw["bias"] == "ALCISTA": points += 4
-        dist = max(0.0, (c4["high"] - price) / price * 100)
-        near_edge = dist <= max(1.5, c4["atr"] / price * 100 * 1.5)
+        dist = max(0.0, (cd["high"] - price) / price * 100)
+        near_edge = dist <= max(2.0, cd["atr"] / price * 100 * 1.5)
         if near_edge: points += 8; evidence.append("cerca de resistencia de la base")
         if price > c4["high"] * 1.025: points -= 12
     else:
@@ -273,22 +280,22 @@ def score_side(symbol, price, qv24, h1, h4, d1, w1, side):
         if md["bias"] == "BAJISTA": points += 4
         if mw["available"] and not mw["improving"]: points += 6; evidence.append("MACD semanal deteriorándose")
         if mw["available"] and mw["bias"] == "BAJISTA": points += 4
-        dist = max(0.0, (price - c4["low"]) / price * 100)
-        near_edge = dist <= max(1.5, c4["atr"] / price * 100 * 1.5)
+        dist = max(0.0, (price - cd["low"]) / price * 100)
+        near_edge = dist <= max(2.0, cd["atr"] / price * 100 * 1.5)
         if near_edge: points += 8; evidence.append("cerca de soporte de la base")
         if price < c4["low"] * 0.975: points -= 12
     # Prefer the base before breakout; do not score a mature vertical move as a pre-expansion.
     if c4["width_pct"] > 30: points -= 10
     if c4["vol_contraction"] > 1.8: points -= 5
     points = max(0, min(100, points))
-    trigger = c4["high"] if side == "LONG" else c4["low"]
+    trigger = cd["high"] if side == "LONG" else cd["low"]
     distance = abs(trigger - price) / price * 100
     status = "PREEXPANSION" if points >= 68 and distance <= 3.5 else "BASE EN OBSERVACION"
     return {
         "symbol": symbol, "side": side, "score": points, "status": status,
         "price": price, "trigger": trigger, "distance_pct": distance,
         "support_resistance": level, "defended": defended,
-        "range_pct": c4["width_pct"], "atr_ratio_4h": c4["atr_ratio"],
+        "range_pct": cd["width_pct"], "atr_ratio_4h": c4["atr_ratio"],
         "vol_contraction": c4["vol_contraction"], "pressure": pressure,
         "macd_daily": md, "macd_weekly": mw, "quoteVol24": qv24,
         "evidence": evidence, "candle_id": int(h4["time"].iloc[-1]),
