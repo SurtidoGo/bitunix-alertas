@@ -39,7 +39,7 @@ La rama activa de desarrollo es `v7-integrada-ob-retest`. La rama `main` conserv
 - Régimen 4H: exige EMA20/EMA50 alineadas, cierre del lado correcto de EMA20 y pendiente EMA50 a favor.
 - Acción del precio 15M: cuerpo direccional, cierre cerca del extremo favorable y límite de vela excesivamente extendida.
 - Filtro anti-FOMO: no alertar si el cierre queda a más de 1.25 ATR15 de EMA20.
-- Niveles: pivotes 2+2 confirmados en 1H, búsqueda de resistencia (LONG) o soporte (SHORT) opuesto y espacio mínimo para no entrar directamente contra una barrera cercana.
+- Niveles: pivotes 2+2 confirmados en 1H y niveles psicológicos redondos adaptados al orden decimal del activo; se bloquea la entrada si la barrera contraria está demasiado cerca.
 - Puntuación mínima elevada de 65 a 75; volumen reducido a evidencia contextual, no se trata como flujo institucional.
 - Las PREALERTAS del monitor se guardan internamente y dejan de enviarse a Telegram. Se notifica solo la confirmación; un cooldown global de 60 minutos por símbolo/dirección cubre ambos motores y evita duplicados.
 - Cooldown de 60 minutos por símbolo y dirección para las alertas clásicas.
@@ -47,7 +47,26 @@ La rama activa de desarrollo es `v7-integrada-ob-retest`. La rama `main` conserv
 
 ### Limitaciones deliberadas
 - Los niveles se infieren de OHLCV; no son órdenes reales del libro. Las zonas OB/Supply/Demand ya visitadas después de su impulso se descartan como mitigadas.
-- Antes de emitir una señal clásica o una confirmación del monitor se consulta el libro top-5 de Bitunix: spread máximo 0,35% y al menos 1.000 USDT de profundidad agregada en bids y asks. Es un filtro de ejecutabilidad, no una señal direccional.
+- Antes de emitir una señal clásica o una confirmación del monitor se consulta el libro top-5 de Bitunix: spread máximo 0,35% y al menos 1.000 USDT de profundidad agregada en bids y asks. Es un filtro de ejecutabilidad, no una señal direccional. El endpoint y el formato de respuesta fueron contrastados con la documentación oficial.
 - La psicología/FOMO se aproxima con extensión del precio y reacción en niveles; el bot no puede conocer las intenciones individuales.
-- No se activa un filtro de spread/profundidad hasta verificar el endpoint de order book de Bitunix y probar sus datos reales.
+- Los FVG también se descartan tras una mitigación parcial: no se consideran zonas frescas después de que el precio vuelve a entrar en el hueco.
 - Estos filtros son hipótesis de selección; deben validarse con backtest cronológico, comisiones, slippage y datos fuera de muestra antes de afirmar mejora de rentabilidad.
+
+
+## Evidencia consultada para el refuerzo
+- Bitunix documenta que las velas Futures tienen timestamp de apertura en milisegundos y que el endpoint histórico devuelve velas cerradas; el filtro temporal adicional queda como protección defensiva.
+- Bitunix documenta el libro de órdenes Futures en `/api/v1/futures/market/depth`, con niveles de precio y cantidad; el escáner usa top-5 para estimar spread y profundidad.
+- La investigación sobre atención y volatilidad en cripto encuentra asociación entre atención del inversor y mayor volatilidad; la evidencia sobre FOMO/herding apoya tratar movimientos extendidos y rupturas tardías con cautela, no asumir que todo impulso continuará.
+- La evidencia sobre presión alrededor de números redondos respalda mostrar esos niveles como barreras psicológicas potenciales, no como soportes/resistencias garantizados.
+- El desequilibrio real de flujo de órdenes requiere datos de operaciones/libro a lo largo del tiempo; una foto instantánea del libro no demuestra presión institucional. Por eso el libro se usa para calidad de ejecución y no para predecir dirección.
+
+Referencias de investigación y documentación:
+- Bitunix Futures Get Kline: https://www.bitunix.com/api-docs/futures/market/get_kline
+- Bitunix Futures Get Depth: https://www.bitunix.com/api-docs/futures/market/get_depth.html
+- Al Guindy (2021), *Cryptocurrency price volatility and investor attention*.
+- Wen, Bouri, Xu & Zhao (2022), *Intraday return predictability in the cryptocurrency markets: Momentum, reversal, or both*.
+- Wang et al. (2023), *FoMO in the Bitcoin market: Revisiting and factors*.
+- Han & Lee (2026), *Buy-sell imbalances on and around round numbers in cryptocurrencies*.
+- Silantyev (2019), *Order flow analysis of cryptocurrency markets*.
+
+Nota: estos estudios justifican qué variables merece la pena observar, no demuestran que los filtros de esta implementación sean rentables en 15 minutos. La validación decisiva será cronológica y fuera de muestra.
