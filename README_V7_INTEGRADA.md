@@ -6,8 +6,8 @@ La rama activa de desarrollo es `v7-integrada-ob-retest`. La rama `main` conserv
 
 ### Continuación por ruptura y retesteo
 - La ruptura fresca de una zona Supply/Demand 1H solo arma el seguimiento; ya no envía una PREALERTA.
-- Cuando el precio vuelve a esa zona, se envía **PREALERTA — RETESTEO DETECTADO**.
-- Si el retesteo cierra a favor de la ruptura con cuerpo suficiente, se envía **ALERTA — CONTINUACIÓN CONFIRMADA**.
+- Cuando el precio vuelve a esa zona, el retesteo se registra internamente; no se envía PREALERTA a Telegram.
+- Si el retesteo cierra a favor de la ruptura con cuerpo suficiente y el régimen 4H acompaña, se envía **ALERTA — CONTINUACIÓN CONFIRMADA**.
 - Si el retesteo todavía no confirma, se espera una vela cerrada posterior.
 - Si el precio atraviesa la zona antes de confirmar, el seguimiento se invalida.
 - El estado persistente evita repetir avisos de la misma zona.
@@ -41,13 +41,13 @@ La rama activa de desarrollo es `v7-integrada-ob-retest`. La rama `main` conserv
 - Filtro anti-FOMO: no alertar si el cierre queda a más de 1.25 ATR15 de EMA20.
 - Niveles: pivotes 2+2 confirmados en 1H y niveles psicológicos redondos adaptados al orden decimal del activo; se bloquea la entrada si la barrera contraria está demasiado cerca.
 - Puntuación mínima elevada de 65 a 75; volumen reducido a evidencia contextual, no se trata como flujo institucional.
-- Las PREALERTAS del monitor se guardan internamente y dejan de enviarse a Telegram. Se notifica solo la confirmación; un cooldown global de 60 minutos por símbolo/dirección cubre ambos motores y evita duplicados.
+- Las PREALERTAS del monitor se guardan internamente y dejan de enviarse a Telegram. Solo se notifica la confirmación, que además debe alinearse con el régimen 4H. Un cooldown global de 60 minutos por símbolo/dirección cubre ambos motores.
 - Cooldown de 60 minutos por símbolo y dirección para las alertas clásicas.
 - La V7 original en `main` sigue intacta; este refuerzo vive solo en `v7-integrada-ob-retest`.
 
 ### Limitaciones deliberadas
-- Los niveles se infieren de OHLCV; no son órdenes reales del libro. Las zonas OB/Supply/Demand ya visitadas después de su impulso se descartan como mitigadas.
-- Antes de emitir una señal clásica o una confirmación del monitor se consulta el libro top-5 de Bitunix: spread máximo 0,35% y al menos 1.000 USDT de profundidad agregada en bids y asks. Es un filtro de ejecutabilidad, no una señal direccional. El endpoint y el formato de respuesta fueron contrastados con la documentación oficial.
+- Los niveles se infieren de OHLCV; no son órdenes reales del libro. Las zonas OB/Supply/Demand ya visitadas después de su impulso se descartan como mitigadas. Los FVG también se descartan tras una entrada parcial posterior al hueco.
+- Antes de emitir una señal clásica o una confirmación del monitor se consulta el libro top-5 de Bitunix: spread máximo 0,35% y al menos 1.000 USDT de profundidad agregada en bids y asks. Es un filtro de ejecutabilidad, no una señal direccional; el libro puede cambiar y sus órdenes pueden cancelarse. El endpoint y el formato de respuesta fueron contrastados con la documentación oficial.
 - La psicología/FOMO se aproxima con extensión del precio y reacción en niveles; el bot no puede conocer las intenciones individuales.
 - Los FVG también se descartan tras una mitigación parcial: no se consideran zonas frescas después de que el precio vuelve a entrar en el hueco.
 - Estos filtros son hipótesis de selección; deben validarse con backtest cronológico, comisiones, slippage y datos fuera de muestra antes de afirmar mejora de rentabilidad.
