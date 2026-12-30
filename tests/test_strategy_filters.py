@@ -6,6 +6,8 @@ from strategy_filters import (
     evaluar_libro_ordenes
 )
 from monitor_ob_retest import _zona_reciente
+from main import detectar_fvg
+from strategy_filters import evaluar_libro_ordenes
 
 
 class StrategyFilterTests(unittest.TestCase):
@@ -87,6 +89,57 @@ class StrategyFilterTests(unittest.TestCase):
 
     def test_orderbook_rejects_missing_depth(self):
         self.assertIsNone(evaluar_libro_ordenes({"bids": [], "asks": []}))
+
+
+    def test_round_number_becomes_psychological_resistance(self):
+        df = pd.DataFrame({
+            "high": [0.046] * 30, "low": [0.044] * 30,
+            "close": [0.045] * 30
+        })
+        result = nivel_opuesto_mas_cercano(df, 0.0472, "LONG", 0.001)
+        self.assertAlmostEqual(result["level"], 0.05, places=8)
+        self.assertEqual(result["kind"], "NIVEL PSICOLÓGICO")
+
+    def test_orderbook_rejects_wide_spread(self):
+        book = {
+            "asks": [[100.5, 100], [100.6, 100]],
+            "bids": [[99.5, 100], [99.4, 100]]
+        }
+        result = evaluar_libro_ordenes(book)
+        self.assertFalse(result["valid"])
+
+    def test_orderbook_accepts_tight_spread_and_depth(self):
+        book = {
+            "asks": [[100.01, 100], [100.02, 100]],
+            "bids": [[100.00, 100], [99.99, 100]]
+        }
+        result = evaluar_libro_ordenes(book)
+        self.assertTrue(result["valid"])
+
+    def test_long_fvg_rejected_after_partial_mitigation(self):
+        rows = []
+        for i in range(42):
+            rows.append({
+                "open": 9.5, "high": 9.8, "low": 9.2,
+                "close": 9.5, "atr": 1.0
+            })
+        rows[37].update({"open": 9.7, "high": 10.0, "low": 9.6, "close": 9.8})
+        rows[38].update({"open": 10.1, "high": 12.2, "low": 10.1, "close": 12.0})
+        rows[39].update({"open": 11.8, "high": 12.0, "low": 11.5, "close": 11.8})
+        rows[40].update({"open": 11.7, "high": 11.9, "low": 11.2, "close": 11.5})
+        self.assertIsNone(detectar_fvg(pd.DataFrame(rows), "LONG"))
+
+    def test_long_fvg_kept_if_not_revisited(self):
+        rows = []
+        for i in range(42):
+            rows.append({
+                "open": 9.5, "high": 9.8, "low": 9.2,
+                "close": 9.5, "atr": 1.0
+            })
+        rows[37].update({"open": 9.7, "high": 10.0, "low": 9.6, "close": 9.8})
+        rows[38].update({"open": 10.1, "high": 12.2, "low": 10.1, "close": 12.0})
+        rows[39].update({"open": 11.8, "high": 12.0, "low": 11.5, "close": 11.8})
+        self.assertEqual(detectar_fvg(pd.DataFrame(rows), "LONG"), (10.0, 11.5))
 
 
 if __name__ == "__main__":
