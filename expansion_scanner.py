@@ -100,7 +100,7 @@ def prune_history(days=30):
                     continue
         with open(HISTORY_FILE, "w", encoding="utf-8") as f:
             if kept:
-                f.write("\\n".join(kept) + "\\n")
+                f.write("\n".join(kept) + "\n")
     except OSError as exc:
         logging.warning("No se pudo depurar historial: %s", exc)
 
