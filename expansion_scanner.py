@@ -100,7 +100,8 @@ def candles(symbol, interval, limit=200):
     data = api_get("/api/v1/futures/market/kline", {
         "symbol": symbol, "interval": interval, "limit": limit, "type": "LAST_PRICE"
     })
-    if not isinstance(data, list) or len(data) < 70:
+    minimum = 35 if interval == "1w" else 70
+    if not isinstance(data, list) or len(data) < minimum:
         return None
     df = pd.DataFrame(data)
     needed = ["open", "high", "low", "close", "quoteVol", "time"]
@@ -114,7 +115,7 @@ def candles(symbol, interval, limit=200):
     now_ms = int(time.time() * 1000)
     duration = durations[interval]
     df = df[df["time"] + duration <= now_ms]
-    if len(df) < 70:
+    if len(df) < minimum:
         return None
     return add_indicators(df)
 
@@ -291,8 +292,14 @@ def analyze_symbol(item):
         frames = {}
         for tf in ("1h", "4h", "1d", "1w"):
             frames[tf] = candles(symbol, tf, 200)
-            if frames[tf] is None:
+            if frames[tf] is None and tf == "1w":
+                # New listings may not have enough weekly history; retain the candidate
+                # with neutral weekly context instead of excluding it outright.
+                frames[tf] = None
+            elif frames[tf] is None:
                 return []
+        if frames["1w"] is None:
+            frames["1w"] = frames["1d"].copy()
         rows = []
         for side in ("LONG", "SHORT"):
             result = score_side(symbol, item["price"], item["quoteVol24"],
