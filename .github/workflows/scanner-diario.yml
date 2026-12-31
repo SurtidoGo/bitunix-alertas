@@ -2,9 +2,11 @@ name: Bitunix TOP 20 Trending 24h - LONG
 
 on:
   push:
-    branches: [main]
+    branches: [main, Diario]
     paths:
       - ".github/workflows/scanner-diario.yml"
+      - "expansion_scanner.py"
+      - "tests/test_expansion_scanner.py"
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
