@@ -28,7 +28,7 @@ jobs:
         with:
           ref: Diario
       - name: Identificar versión de Diario
-        run: echo "Commit de Diario: $(git rev-parse HEAD)"
+        run: 'echo "Commit de Diario: $(git rev-parse HEAD)"'
       - name: Configurar Python
         uses: actions/setup-python@v5
         with:
