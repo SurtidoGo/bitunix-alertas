@@ -306,29 +306,39 @@ def compression_metrics(frame, window):
     }
 
 
-def support_tests(frame, window=40):
+def support_tests(frame, current_price=None, window=40):
     base = frame.tail(window)
     atr = float(base["atr"].iloc[-1])
-    price = float(base["close"].iloc[-1])
+    price = float(current_price or base["close"].iloc[-1])
     tolerance = max(atr * 0.35, price * 0.0015)
     lows = base["low"].to_numpy(dtype=float)
     closes = base["close"].to_numpy(dtype=float)
-    best_level, best_hits = 0.0, 0
+    clusters = []
+    # Only count nearby support zones below current price; distant historical lows
+    # must not be presented as actionable support for a much higher current price.
     for candidate in lows:
+        if candidate >= price or candidate < price * 0.80:
+            continue
         hits = [i for i, low in enumerate(lows)
                 if abs(low - candidate) <= tolerance and closes[i] > candidate + tolerance * 0.1]
-        if len(hits) > best_hits:
-            best_level, best_hits = float(candidate), len(hits)
-    return best_level, int(best_hits)
+        if hits:
+            clusters.append((len(hits), -abs(price - float(candidate)), float(candidate)))
+    if not clusters:
+        return 0.0, 0
+    best = max(clusters)
+    return best[2], int(best[0])
 
 
 def analyze_long(item):
     symbol = item["symbol"]
     try:
-        h1, h4, d1, w1 = [candles(symbol, tf, 200) for tf in ("1h", "4h", "1d", "1w")]
-        if h1 is None or h4 is None or d1 is None:
+        frames = {tf: candles(symbol, tf, 200) for tf in ("1h", "4h", "1d", "1w")}
+        h1, h4, d1, w1 = frames["1h"], frames["4h"], frames["1d"], frames["1w"]
+        missing = [tf for tf in ("1h", "4h", "1d") if frames[tf] is None]
+        if missing:
             return {**item, "technical_score": 0, "status": "DATOS INSUFICIENTES",
-                    "technical_evidence": [], "technical_warning": "Faltan velas cerradas para el análisis."}
+                    "technical_evidence": [],
+                    "technical_warning": "Faltan velas cerradas en: " + ", ".join(missing)}
         c1 = compression_metrics(h1, 36)
         c4 = compression_metrics(h4, 24)
         cd = compression_metrics(d1, 20)
@@ -337,7 +347,7 @@ def analyze_long(item):
                     "technical_evidence": [], "technical_warning": "Historial insuficiente para medir compresión."}
         pressure = pressure_proxy(h1)
         md, mw = macd_context(d1), macd_context(w1)
-        support, tests = support_tests(h4)
+        support, tests = support_tests(h4, price)
         price = float(item["price"])
         score, evidence, warnings = 0, [], []
 
@@ -467,12 +477,12 @@ def write_reports(rows, cg_status, started_at):
         "- La puntuación trending mide descubrimiento/actividad, no probabilidad de ganar.",
         "- La puntuación técnica es una clasificación heurística, no una probabilidad calibrada.",
         "- La presión es un proxy OHLCV; no equivale a Delta/CVD real.", "",
-        "| # | Contrato | Origen trending | Cambio 24h | Volumen 24h USDT | Trending | Técnico | Estado |",
-        "|---:|---|---|---:|---:|---:|---:|---|",
+        "| Puesto LONG | Puesto trending | Contrato | Origen trending | Cambio 24h | Volumen 24h USDT | Trending | Técnico | Estado |",
+        "|---:|---:|---|---|---:|---:|---:|---:|---|",
     ]
     for row in rows:
         lines.append(
-            f"| {row['trending_rank']} | {row['symbol']} | {row['discovery_type']} | "
+            f"| {row['long_opportunity_rank']} | {row['trending_rank']} | {row['symbol']} | {row['discovery_type']} | "
             f"{row['change24h_pct']:.2f}% | {row['quoteVol24']:.0f} | "
             f"{row['trending_score']:.1f} | {row.get('technical_score', 0)} | {row.get('status', '')} |"
         )
@@ -487,7 +497,7 @@ def write_reports(rows, cg_status, started_at):
             f"- Score trending: {row['trending_score']:.1f}/100",
             f"- Score técnico LONG: {row.get('technical_score', 0)}/100",
             f"- Precio: {row['price']:.10g}",
-            f"- Soporte 4H estimado: {row.get('support_4h', 0):.10g}",
+            f"- Soporte 4H cercano estimado: {row.get('support_4h', 0):.10g}",
             f"- Distancia al máximo de base diaria: {row.get('distance_to_daily_high_pct', 0):.2f}%",
             f"- Evidencia: {', '.join(row.get('technical_evidence', [])) or 'Sin evidencia técnica destacable'}",
             f"- Advertencias: {row.get('technical_warning') or 'Ninguna detectada por reglas básicas'}",
