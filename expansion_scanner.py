@@ -424,7 +424,7 @@ def json_safe(value):
         return float(value)
     if isinstance(value, (np.bool_,)):
         return bool(value)
-    if pd.isna(value) if isinstance(value, (float, np.floating)) else False:
+    if isinstance(value, (float, np.floating)) and not np.isfinite(value):
         return None
     return value
 
