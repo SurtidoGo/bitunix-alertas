@@ -217,11 +217,17 @@ def candles(symbol, interval, limit=200):
         "symbol": symbol, "interval": interval, "limit": limit, "type": "LAST_PRICE"
     })
     minimum = 70
-    if not isinstance(data, list) or len(data) < minimum:
+    if not isinstance(data, list):
+        logging.warning("Kline %s %s: respuesta vacía o formato inesperado (%s)", symbol, interval, type(data).__name__)
+        return None
+    if len(data) < minimum:
+        logging.info("Kline %s %s: Bitunix devolvió %d velas (mínimo %d)", symbol, interval, len(data), minimum)
         return None
     frame = pd.DataFrame(data)
     cols = ["open", "high", "low", "close", "quoteVol", "time"]
-    if any(col not in frame.columns for col in cols):
+    missing_cols = [col for col in cols if col not in frame.columns]
+    if missing_cols:
+        logging.warning("Kline %s %s: faltan campos %s; recibidos %s", symbol, interval, missing_cols, list(frame.columns))
         return None
     for col in cols:
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
@@ -230,6 +236,7 @@ def candles(symbol, interval, limit=200):
     now_ms = int(time.time() * 1000)
     frame = frame[frame["time"] + duration <= now_ms]
     if len(frame) < minimum:
+        logging.info("Kline %s %s: quedan %d velas cerradas de %d recibidas", symbol, interval, len(frame), len(data))
         return None
     return add_indicators(frame)
 
