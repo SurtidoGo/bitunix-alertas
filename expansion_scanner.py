@@ -1,7 +1,9 @@
 import os
 import json
+import csv
 import time
 import logging
+from pathlib import Path
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -9,457 +11,549 @@ import requests
 import pandas as pd
 import numpy as np
 
-BASE_URL = "https://fapi.bitunix.com"
-TOKEN = os.getenv("TELEGRAM_TOKEN", "")
-CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
-STATE_FILE = "expansion_state.json"
-HISTORY_FILE = "expansion_candidates.jsonl"
-MAX_SYMBOLS = int(os.getenv("EXPANSION_MAX_SYMBOLS", "100"))
-MIN_QUOTE_VOL = float(os.getenv("EXPANSION_MIN_QUOTE_VOL", "150000"))
+BITUNIX_URL = "https://fapi.bitunix.com"
+COINGECKO_URL = "https://api.coingecko.com/api/v3"
+CG_API_KEY = os.getenv("COINGECKO_DEMO_API_KEY", "").strip()
+TOP_N = 20
+MIN_QUOTE_VOL = float(os.getenv("TRENDING_MIN_QUOTE_VOL", "150000"))
 MAX_WORKERS = 5
-TIMEOUT = 15
-COOLDOWN_HOURS = 6
-MAX_ALERTS_TOTAL = 6
-MAX_ALERTS_PER_SIDE = 3
-DEFAULT_EXCLUDED_BASES = "XAU,XAG,PAXG,QQQ,SPY,INTC,NVDA,TSLA,AAPL,AMZN,META,MSFT,GOOGL,COIN,MSTR"
-EXCLUDED_BASES = {x.strip().upper() for x in os.getenv("EXPANSION_EXCLUDED_BASES", DEFAULT_EXCLUDED_BASES).split(",") if x.strip()}
+TIMEOUT = 18
+HISTORY_FILE = "expansion_candidates.jsonl"
+STATE_FILE = "expansion_state.json"
+REPORT_DIR = Path("reports")
+STABLE_BASES = {
+    "USDT", "USDC", "BUSD", "FDUSD", "TUSD", "USDE", "DAI", "USDD",
+    "USDP", "PYUSD", "EUR", "EURC", "USTC", "UST", "FRAX", "LUSD"
+}
+SYNTHETIC_BASES = {
+    "XAU", "XAG", "PAXG", "XAUT", "QQQ", "SPY", "DIA", "INTC",
+    "NVDA", "TSLA", "AAPL", "AMZN", "META", "MSFT", "GOOGL",
+    "COIN", "MSTR", "USO", "UNG"
+}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
-session = requests.Session()
-session.headers.update({"User-Agent": "BitunixExpansionRadar/1.0"})
+http = requests.Session()
+http.headers.update({"User-Agent": "Bitunix-Trending-Long-Radar/2.0", "accept": "application/json"})
 
 
-def api_get(path, params=None):
-    for attempt in range(3):
+def get_json(url, params=None, headers=None, retries=2):
+    for attempt in range(retries + 1):
         try:
-            r = session.get(BASE_URL + path, params=params, timeout=TIMEOUT)
-            r.raise_for_status()
-            payload = r.json()
-            if str(payload.get("code")) != "0":
-                raise ValueError(payload.get("msg", "API error"))
-            return payload.get("data")
+            response = http.get(url, params=params, headers=headers, timeout=TIMEOUT)
+            response.raise_for_status()
+            return response.json()
         except Exception as exc:
-            if attempt == 2:
-                logging.warning("API %s failed: %s", path, exc)
+            if attempt >= retries:
+                logging.warning("GET %s falló: %s", url, exc)
                 return None
-            time.sleep(0.7 * (attempt + 1))
+            time.sleep(1.0 + attempt)
 
 
-def telegram(text):
-    if not TOKEN or not CHAT_ID:
-        logging.error("Telegram secrets missing")
-        return False
-    try:
-        r = session.post(
-            f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-            json={"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
-            timeout=TIMEOUT,
-        )
-        r.raise_for_status()
-        return bool(r.json().get("ok"))
-    except Exception as exc:
-        logging.error("Telegram delivery failed: %s", exc)
-        return False
+def bitunix_get(path, params=None):
+    payload = get_json(BITUNIX_URL + path, params=params)
+    if not isinstance(payload, dict) or str(payload.get("code")) != "0":
+        return None
+    return payload.get("data")
 
 
-def load_state():
-    try:
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+def fetch_coingecko_trending():
+    headers = {}
+    if CG_API_KEY:
+        headers["x-cg-demo-api-key"] = CG_API_KEY
+    payload = get_json(COINGECKO_URL + "/search/trending", headers=headers)
+    if not isinstance(payload, dict):
+        return [], "unavailable"
+    rows = []
+    for rank, entry in enumerate(payload.get("coins", []), 1):
+        coin = entry.get("item") or {}
+        symbol = str(coin.get("symbol") or "").upper()
+        if not symbol:
+            continue
+        rows.append({
+            "symbol": symbol,
+            "coin_name": coin.get("name", ""),
+            "coin_id": coin.get("id", ""),
+            "cg_rank": rank,
+            "market_cap_rank": coin.get("market_cap_rank"),
+            "source": "CoinGecko Trending Search 24h",
+        })
+    return rows, "ok" if rows else "empty"
 
 
-def save_state(state):
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
-
-
-def append_history(row):
-    with open(HISTORY_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
-
-
-def prune_history(days=30):
-    """Remove candidate-history rows older than the retention window."""
-    cutoff = time.time() - days * 86400
-    if not os.path.exists(HISTORY_FILE):
-        return
-    kept = []
-    try:
-        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-            for line in f:
-                try:
-                    row = json.loads(line)
-                    created = row.get("created")
-                    if created:
-                        stamp = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
-                        if stamp >= cutoff:
-                            kept.append(json.dumps(row, ensure_ascii=False))
-                except (ValueError, TypeError, json.JSONDecodeError):
-                    continue
-        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            if kept:
-                f.write("\n".join(kept) + "\n")
-    except OSError as exc:
-        logging.warning("No se pudo depurar historial: %s", exc)
+def percentile_map(rows, key):
+    values = []
+    for row in rows:
+        try:
+            values.append((row["symbol"], float(row.get(key) or 0)))
+        except (TypeError, ValueError):
+            values.append((row["symbol"], 0.0))
+    ordered = sorted(values, key=lambda x: x[1])
+    count = len(ordered)
+    return {symbol: (100.0 if count <= 1 else i * 100.0 / (count - 1))
+            for i, (symbol, _) in enumerate(ordered)}
 
 
 def market_universe():
-    contracts = api_get("/api/v1/futures/market/trading_pairs")
-    tickers = api_get("/api/v1/futures/market/tickers")
+    contracts = bitunix_get("/api/v1/futures/market/trading_pairs")
+    tickers = bitunix_get("/api/v1/futures/market/tickers")
     if not isinstance(contracts, list) or not isinstance(tickers, list):
-        return []
-    contract_by_symbol = {
-        x.get("symbol"): x for x in contracts
-        if x.get("symbolStatus") == "OPEN"
-        and str(x.get("quote", "")).upper() == "USDT"
+        raise RuntimeError("Bitunix no devolvió contratos y tickers; no se puede formar el universo.")
+    valid = {
+        row.get("symbol"): row for row in contracts
+        if row.get("symbol")
+        and str(row.get("symbolStatus", "OPEN")).upper() == "OPEN"
+        and str(row.get("quote", "")).upper() == "USDT"
     }
     rows = []
-    excluded_count = 0
-    for t in tickers:
-        symbol = t.get("symbol")
-        contract = contract_by_symbol.get(symbol)
+    for ticker in tickers:
+        symbol = ticker.get("symbol")
+        contract = valid.get(symbol)
         if not contract:
             continue
         base = str(contract.get("base") or "").upper()
-        # Exclude tokenized equities, indices and precious-metal references from
-        # this crypto-expansion radar; the blocklist is configurable per workflow.
-        if not base or base in EXCLUDED_BASES:
-            excluded_count += 1
+        if not base or base in STABLE_BASES or base in SYNTHETIC_BASES:
             continue
         try:
-            qv = float(t.get("quoteVol") or 0)
-            price = float(t.get("lastPrice") or 0)
+            last = float(ticker.get("lastPrice") or ticker.get("last") or 0)
+            open_24h = float(ticker.get("open") or 0)
+            qv = float(ticker.get("quoteVol") or 0)
+            high = float(ticker.get("high") or 0)
+            low = float(ticker.get("low") or 0)
         except (TypeError, ValueError):
             continue
-        if symbol and price > 0 and qv >= MIN_QUOTE_VOL:
-            rows.append({"symbol": symbol, "base": base, "price": price, "quoteVol24": qv})
-    logging.info("Excluidos por filtro de activos no cripto/lista: %d", excluded_count)
-    rows.sort(key=lambda x: x["quoteVol24"], reverse=True)
-    return rows[:MAX_SYMBOLS]
+        if last <= 0 or open_24h <= 0 or qv < MIN_QUOTE_VOL:
+            continue
+        change = (last / open_24h - 1.0) * 100.0
+        range_pct = ((high - low) / last * 100.0) if high > low else 0.0
+        rows.append({
+            "symbol": symbol, "base": base, "price": last, "open24h": open_24h,
+            "quoteVol24": qv, "change24h_pct": change, "high24h": high,
+            "low24h": low, "range24h_pct": range_pct,
+        })
+    if not rows:
+        raise RuntimeError("No hay contratos cripto USDT que superen el volumen mínimo.")
+    qv_pct = percentile_map(rows, "quoteVol24")
+    change_pct = percentile_map(rows, "change24h_pct")
+    range_pct = percentile_map(rows, "range24h_pct")
+    for row in rows:
+        row["liquidity_percentile"] = qv_pct[row["symbol"]]
+        row["momentum_percentile"] = change_pct[row["symbol"]]
+        row["range_percentile"] = range_pct[row["symbol"]]
+        # Exchange activity/momentum are a fallback discovery source, not social popularity.
+        row["bitunix_activity_score"] = (
+            0.55 * row["liquidity_percentile"]
+            + 0.30 * max(0.0, row["momentum_percentile"])
+            + 0.15 * row["range_percentile"]
+        )
+    return rows
+
+
+def select_trending_top20(universe, cg_rows, cg_status):
+    by_base = {}
+    for row in universe:
+        by_base.setdefault(row["base"], []).append(row)
+    for values in by_base.values():
+        values.sort(key=lambda x: x["quoteVol24"], reverse=True)
+
+    candidates = {}
+    for cg in cg_rows:
+        matches = by_base.get(cg["symbol"], [])
+        if not matches:
+            continue
+        market = matches[0]
+        item = dict(market)
+        item.update({
+            "coin_name": cg.get("coin_name") or market["base"],
+            "coin_id": cg.get("coin_id", ""),
+            "coingecko_rank": cg.get("cg_rank"),
+            "market_cap_rank": cg.get("market_cap_rank"),
+            "trend_source": cg.get("source"),
+            "trend_source_status": cg_status,
+            "attention_score": max(0.0, 100.0 - (cg["cg_rank"] - 1) * (100.0 / 14.0)),
+            "discovery_type": "EXTERNAL_TRENDING",
+        })
+        candidates[item["symbol"]] = item
+
+    # Fill coverage to 20 with strongest positive Bitunix activity/momentum candidates.
+    # This fallback is explicitly labelled as exchange trending, never social trending.
+    fallback = sorted(
+        [x for x in universe if x["change24h_pct"] > 0],
+        key=lambda x: x["bitunix_activity_score"], reverse=True
+    )
+    for market in fallback:
+        if len(candidates) >= TOP_N:
+            break
+        if market["symbol"] in candidates:
+            continue
+        item = dict(market)
+        item.update({
+            "coin_name": market["base"], "coin_id": "",
+            "coingecko_rank": None, "market_cap_rank": None,
+            "trend_source": "Bitunix 24h activity + positive momentum",
+            "trend_source_status": cg_status,
+            "attention_score": None, "discovery_type": "BITUNIX_TRENDING_FALLBACK",
+        })
+        candidates[item["symbol"]] = item
+
+    result = list(candidates.values())
+    if not result:
+        raise RuntimeError("No se pudo emparejar trending externo ni actividad de Bitunix con contratos USDT.")
+    for row in result:
+        if row["attention_score"] is None:
+            row["trending_score"] = row["bitunix_activity_score"]
+        else:
+            row["trending_score"] = (
+                0.60 * row["attention_score"] + 0.40 * row["bitunix_activity_score"]
+            )
+    result.sort(key=lambda x: x["trending_score"], reverse=True)
+    selected = result[:TOP_N]
+    for rank, row in enumerate(selected, 1):
+        row["trending_rank"] = rank
+    return selected
 
 
 def candles(symbol, interval, limit=200):
-    data = api_get("/api/v1/futures/market/kline", {
+    data = bitunix_get("/api/v1/futures/market/kline", {
         "symbol": symbol, "interval": interval, "limit": limit, "type": "LAST_PRICE"
     })
-    minimum = 35 if interval == "1w" else 70
+    minimum = 70
     if not isinstance(data, list) or len(data) < minimum:
         return None
-    df = pd.DataFrame(data)
-    needed = ["open", "high", "low", "close", "quoteVol", "time"]
-    if any(c not in df.columns for c in needed):
+    frame = pd.DataFrame(data)
+    cols = ["open", "high", "low", "close", "quoteVol", "time"]
+    if any(col not in frame.columns for col in cols):
         return None
-    for c in needed:
-        df[c] = pd.to_numeric(df[c], errors="coerce")
-    df = df.dropna(subset=needed).sort_values("time").drop_duplicates("time").reset_index(drop=True)
-    # API returns closed candles only; explicitly exclude any still-forming interval defensively.
-    durations = {"1h": 3600000, "4h": 14400000, "1d": 86400000, "1w": 604800000}
+    for col in cols:
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.dropna(subset=cols).sort_values("time").drop_duplicates("time").reset_index(drop=True)
+    duration = {"1h": 3600000, "4h": 14400000, "1d": 86400000, "1w": 604800000}[interval]
     now_ms = int(time.time() * 1000)
-    duration = durations[interval]
-    df = df[df["time"] + duration <= now_ms]
-    if len(df) < minimum:
+    frame = frame[frame["time"] + duration <= now_ms]
+    if len(frame) < minimum:
         return None
-    return add_indicators(df)
+    return add_indicators(frame)
 
 
-def add_indicators(df):
-    d = df.copy()
+def add_indicators(frame):
+    d = frame.copy()
     d["ema12"] = d["close"].ewm(span=12, adjust=False).mean()
     d["ema26"] = d["close"].ewm(span=26, adjust=False).mean()
     d["macd"] = d["ema12"] - d["ema26"]
     d["macd_signal"] = d["macd"].ewm(span=9, adjust=False).mean()
     d["macd_hist"] = d["macd"] - d["macd_signal"]
     prev = d["close"].shift()
-    tr = pd.concat([(d["high"] - d["low"]), (d["high"] - prev).abs(), (d["low"] - prev).abs()], axis=1).max(axis=1)
+    tr = pd.concat([
+        d["high"] - d["low"], (d["high"] - prev).abs(), (d["low"] - prev).abs()
+    ], axis=1).max(axis=1)
     d["atr"] = tr.rolling(14).mean()
-    d["atr_pct"] = d["atr"] / d["close"].replace(0, np.nan) * 100
-    d["vol_med20"] = d["quoteVol"].shift(1).rolling(20).median()
-    d["vol_ratio"] = d["quoteVol"] / d["vol_med20"].replace(0, np.nan)
+    d["atr_pct"] = d["atr"] / d["close"].replace(0, np.nan) * 100.0
+    d["vol_median20"] = d["quoteVol"].shift(1).rolling(20).median()
+    d["vol_ratio"] = d["quoteVol"] / d["vol_median20"].replace(0, np.nan)
     return d.replace([np.inf, -np.inf], np.nan).dropna().reset_index(drop=True)
 
 
-def macd_context(df):
-    if df is None or len(df) < 5:
+def macd_context(frame):
+    if frame is None or len(frame) < 5:
         return {"bias": "SIN DATOS", "improving": False, "hist": 0.0, "slope": 0.0, "available": False}
-    h = df["macd_hist"].tail(5).to_numpy(dtype=float)
-    if len(h) < 5:
-        return {"bias": "NEUTRAL", "improving": False, "hist": 0.0, "slope": 0.0}
-    slope = float(np.polyfit(np.arange(len(h)), h, 1)[0])
-    hist = float(h[-1])
-    bias = "ALCISTA" if hist > 0 else "BAJISTA" if hist < 0 else "NEUTRAL"
-    # Improving means momentum is moving upward, including a bearish histogram contracting toward zero.
-    return {"bias": bias, "improving": slope > 0, "hist": hist, "slope": slope, "available": True}
+    hist = frame["macd_hist"].tail(5).to_numpy(dtype=float)
+    slope = float(np.polyfit(np.arange(len(hist)), hist, 1)[0])
+    last = float(hist[-1])
+    return {
+        "bias": "ALCISTA" if last > 0 else "BAJISTA" if last < 0 else "NEUTRAL",
+        "improving": slope > 0, "hist": last, "slope": slope, "available": True,
+    }
 
 
-def pressure_proxy(df):
-    # OHLCV candle-location proxy only; not real aggressor delta/CVD.
-    d = df.tail(20).copy()
+def pressure_proxy(frame):
+    # OHLCV candle-location proxy; this is not aggressor delta or CVD.
+    d = frame.tail(20).copy()
     rng = (d["high"] - d["low"]).replace(0, np.nan)
     body = (d["close"] - d["open"]) / rng
-    close_loc = ((d["close"] - d["low"]) / rng) * 2 - 1
+    close_loc = ((d["close"] - d["low"]) / rng) * 2.0 - 1.0
     force = (0.65 * body + 0.35 * close_loc).clip(-1, 1).fillna(0)
     weighted = force * d["quoteVol"]
-    first = weighted.iloc[:10].sum()
-    last = weighted.iloc[10:].sum()
+    first = float(weighted.iloc[:10].sum())
+    last = float(weighted.iloc[10:].sum())
     scale = max(float(d["quoteVol"].sum()), 1.0)
-    change = float((last - first) / scale * 100)
     buy = float(weighted.clip(lower=0).sum())
     sell = float((-weighted.clip(upper=0)).sum())
     total = buy + sell
-    buy_pct = 50.0 if total <= 0 else buy / total * 100
-    sell_pct = 100.0 - buy_pct
-    return {"buy": buy_pct, "sell": sell_pct, "change": change}
+    buy_pct = 50.0 if total <= 0 else buy / total * 100.0
+    return {"buy_pct": buy_pct, "sell_pct": 100.0 - buy_pct,
+            "change": (last - first) / scale * 100.0}
 
 
-def defended_levels(df, side, window=40):
-    base = df.tail(window)
+def compression_metrics(frame, window):
+    if frame is None or len(frame) < window + 35:
+        return None
+    recent = frame.tail(window)
+    prior = frame.iloc[-(window + 30):-window]
+    close = float(recent["close"].iloc[-1])
+    hi, lo = float(recent["high"].max()), float(recent["low"].min())
+    recent_atr = float(recent["atr_pct"].median())
+    prior_atr = float(prior["atr_pct"].median())
+    vol_recent = float(recent["quoteVol"].median())
+    vol_prior = float(prior["quoteVol"].median())
+    candle_range = (recent["high"] - recent["low"]).replace(0, np.nan)
+    small = ((recent["close"] - recent["open"]).abs() / candle_range).mean()
+    return {
+        "high": hi, "low": lo, "close": close,
+        "width_pct": (hi - lo) / close * 100.0,
+        "atr_ratio": recent_atr / prior_atr if prior_atr > 0 else 1.0,
+        "vol_ratio": vol_recent / vol_prior if vol_prior > 0 else 1.0,
+        "small_bodies": float(small) if pd.notna(small) else 0.0,
+        "atr": float(recent["atr"].iloc[-1]),
+    }
+
+
+def support_tests(frame, window=40):
+    base = frame.tail(window)
     atr = float(base["atr"].iloc[-1])
-    tol = max(atr * 0.35, float(base["close"].iloc[-1]) * 0.0015)
+    price = float(base["close"].iloc[-1])
+    tolerance = max(atr * 0.35, price * 0.0015)
     lows = base["low"].to_numpy(dtype=float)
-    highs = base["high"].to_numpy(dtype=float)
     closes = base["close"].to_numpy(dtype=float)
-    if side == "LONG":
-        # Cluster nearby swing lows; select the support zone with the most
-        # separate candle tests, rather than assuming a quantile is a level.
-        best_level, best_hits = 0.0, 0
-        for candidate in lows:
-            hits = np.where(np.abs(lows - candidate) <= tol)[0]
-            defended_hits = [i for i in hits if closes[i] > candidate + tol * 0.10]
-            if len(defended_hits) > best_hits:
-                best_level, best_hits = float(candidate), len(defended_hits)
-        return best_level, int(best_hits)
     best_level, best_hits = 0.0, 0
-    for candidate in highs:
-        hits = np.where(np.abs(highs - candidate) <= tol)[0]
-        defended_hits = [i for i in hits if closes[i] < candidate - tol * 0.10]
-        if len(defended_hits) > best_hits:
-            best_level, best_hits = float(candidate), len(defended_hits)
+    for candidate in lows:
+        hits = [i for i, low in enumerate(lows)
+                if abs(low - candidate) <= tolerance and closes[i] > candidate + tolerance * 0.1]
+        if len(hits) > best_hits:
+            best_level, best_hits = float(candidate), len(hits)
     return best_level, int(best_hits)
 
 
-def compression_metrics(df, window=24):
-    if len(df) < window + 35:
-        return None
-    recent = df.tail(window)
-    prior = df.iloc[-(window + 30):-window]
-    close = float(recent["close"].iloc[-1])
-    base_high = float(recent["high"].max())
-    base_low = float(recent["low"].min())
-    width_pct = (base_high - base_low) / close * 100
-    recent_atr = float(recent["atr_pct"].median())
-    prior_atr = float(prior["atr_pct"].median())
-    atr_ratio = recent_atr / prior_atr if prior_atr > 0 else 1.0
-    candle_body_pct = float(((recent["close"] - recent["open"]).abs() / recent["close"]).median() * 100)
-    small_bodies = float((((recent["close"] - recent["open"]).abs() / (recent["high"] - recent["low"]).replace(0, np.nan)) < 0.45).mean())
-    vol_recent = float(recent["quoteVol"].median())
-    vol_prior = float(prior["quoteVol"].median())
-    vol_contraction = vol_recent / vol_prior if vol_prior > 0 else 1.0
-    return {
-        "high": base_high, "low": base_low, "width_pct": width_pct,
-        "atr_ratio": atr_ratio, "body_pct": candle_body_pct,
-        "small_bodies": small_bodies, "vol_contraction": vol_contraction,
-        "close": close, "atr": float(recent["atr"].iloc[-1]),
-    }
-
-
-def score_side(symbol, price, qv24, h1, h4, d1, w1, side):
-    # Primary setup is the 4H/1H base; daily/weekly are context rather than rigid blockers.
-    c4 = compression_metrics(h4, 24)
-    c1 = compression_metrics(h1, 36)
-    cd = compression_metrics(d1, 20)
-    if not c4 or not c1 or not cd:
-        return None
-
-    pressure = pressure_proxy(h1)
-    md = macd_context(d1)
-    mw = macd_context(w1)
-    level, defended = defended_levels(h4, side, 40)
-
-    points = 0
-    evidence = []
-    # Multi-timeframe compression and volatility contraction.
-    if c4["atr_ratio"] < 0.78:
-        points += 14; evidence.append("ATR 4H en contracción")
-    elif c4["atr_ratio"] < 0.90:
-        points += 8; evidence.append("ATR 4H moderándose")
-    if c1["atr_ratio"] < 0.82:
-        points += 8; evidence.append("compresión 1H")
-    if cd["atr_ratio"] < 0.85:
-        points += 10; evidence.append("volatilidad diaria contraída")
-    if cd["width_pct"] < 25:
-        points += 6; evidence.append("base diaria de rango contenido")
-    if cd["vol_contraction"] < 0.80:
-        points += 4; evidence.append("actividad diaria enfriándose dentro de la base")
-    if c4["width_pct"] < 12:
-        points += 8; evidence.append("rango 4H estrecho")
-    elif c4["width_pct"] < 20:
-        points += 4
-    if c4["vol_contraction"] < 0.75:
-        points += 6; evidence.append("volumen contraído en la base")
-    if c4["small_bodies"] > 0.55:
-        points += 4; evidence.append("velas de cuerpo pequeño")
-    # Repeated defense, with no claim that this proves institutional accumulation.
-    if defended >= 4:
-        points += 12; evidence.append(f"nivel defendido {defended} veces")
-    elif defended >= 2:
-        points += 7; evidence.append(f"nivel defendido {defended} veces")
-    # Directional pressure transition.
-    if side == "LONG":
-        if pressure["buy"] >= 55: points += 8; evidence.append("presión compradora dominante")
-        if pressure["change"] >= 2.5: points += 8; evidence.append("presión girando hacia compradores")
-        if md["improving"]: points += 7; evidence.append("MACD diario mejorando")
-        if md["bias"] == "ALCISTA": points += 4
-        if mw["available"] and mw["improving"]: points += 6; evidence.append("MACD semanal mejorando")
-        if mw["available"] and mw["bias"] == "ALCISTA": points += 4
-        dist = max(0.0, (cd["high"] - price) / price * 100)
-        near_edge = dist <= max(2.0, cd["atr"] / price * 100 * 1.5)
-        if near_edge: points += 8; evidence.append("cerca de resistencia de la base")
-        if price > c4["high"] * 1.025: points -= 12
-    else:
-        if pressure["sell"] >= 55: points += 8; evidence.append("presión vendedora dominante")
-        if pressure["change"] <= -2.5: points += 8; evidence.append("presión girando hacia vendedores")
-        if not md["improving"]: points += 7; evidence.append("MACD diario deteriorándose")
-        if md["bias"] == "BAJISTA": points += 4
-        if mw["available"] and not mw["improving"]: points += 6; evidence.append("MACD semanal deteriorándose")
-        if mw["available"] and mw["bias"] == "BAJISTA": points += 4
-        dist = max(0.0, (price - cd["low"]) / price * 100)
-        near_edge = dist <= max(2.0, cd["atr"] / price * 100 * 1.5)
-        if near_edge: points += 8; evidence.append("cerca de soporte de la base")
-        if price < c4["low"] * 0.975: points -= 12
-    # Prefer the base before breakout; do not score a mature vertical move as a pre-expansion.
-    if c4["width_pct"] > 30: points -= 10
-    if c4["vol_contraction"] > 1.8: points -= 5
-    points = max(0, min(100, points))
-    trigger = cd["high"] if side == "LONG" else cd["low"]
-    distance = abs(trigger - price) / price * 100
-    status = "PREEXPANSION" if points >= 68 and distance <= 3.5 else "BASE EN OBSERVACION"
-    return {
-        "symbol": symbol, "side": side, "score": points, "status": status,
-        "price": price, "trigger": trigger, "distance_pct": distance,
-        "support_resistance": level, "defended": defended,
-        "range_pct": cd["width_pct"], "atr_ratio_4h": c4["atr_ratio"],
-        "vol_contraction": c4["vol_contraction"], "pressure": pressure,
-        "macd_daily": md, "macd_weekly": mw, "quoteVol24": qv24,
-        "evidence": evidence, "candle_id": int(h4["time"].iloc[-1]),
-        "created": datetime.now(timezone.utc).isoformat(),
-    }
-
-
-def analyze_symbol(item):
+def analyze_long(item):
     symbol = item["symbol"]
     try:
-        frames = {}
-        for tf in ("1h", "4h", "1d", "1w"):
-            frames[tf] = candles(symbol, tf, 200)
-            if frames[tf] is None and tf == "1w":
-                # New listings may not have enough weekly history; retain the candidate
-                # with neutral weekly context instead of excluding it outright.
-                frames[tf] = None
-            elif frames[tf] is None:
-                return []
-        rows = []
-        for side in ("LONG", "SHORT"):
-            result = score_side(symbol, item["price"], item["quoteVol24"],
-                                frames["1h"], frames["4h"], frames["1d"], frames["1w"], side)
-            if result:
-                rows.append(result)
-        return rows
+        h1, h4, d1, w1 = [candles(symbol, tf, 200) for tf in ("1h", "4h", "1d", "1w")]
+        if h1 is None or h4 is None or d1 is None:
+            return {**item, "technical_score": 0, "status": "DATOS INSUFICIENTES",
+                    "technical_evidence": [], "technical_warning": "Faltan velas cerradas para el análisis."}
+        c1 = compression_metrics(h1, 36)
+        c4 = compression_metrics(h4, 24)
+        cd = compression_metrics(d1, 20)
+        if not c1 or not c4 or not cd:
+            return {**item, "technical_score": 0, "status": "DATOS INSUFICIENTES",
+                    "technical_evidence": [], "technical_warning": "Historial insuficiente para medir compresión."}
+        pressure = pressure_proxy(h1)
+        md, mw = macd_context(d1), macd_context(w1)
+        support, tests = support_tests(h4)
+        price = float(item["price"])
+        score, evidence, warnings = 0, [], []
+
+        if c4["atr_ratio"] < 0.78:
+            score += 14; evidence.append("ATR 4H en contracción")
+        elif c4["atr_ratio"] < 0.90:
+            score += 8; evidence.append("ATR 4H moderándose")
+        if c1["atr_ratio"] < 0.82:
+            score += 8; evidence.append("Compresión 1H")
+        if cd["atr_ratio"] < 0.85:
+            score += 10; evidence.append("Volatilidad diaria contraída")
+        if cd["width_pct"] < 25:
+            score += 6; evidence.append("Rango diario contenido")
+        if c4["width_pct"] < 12:
+            score += 8; evidence.append("Rango 4H estrecho")
+        elif c4["width_pct"] < 20:
+            score += 4
+        if c4["vol_ratio"] < 0.75:
+            score += 6; evidence.append("Volumen contraído en la base")
+        if c4["small_bodies"] > 0.55:
+            score += 4; evidence.append("Velas 4H de cuerpo pequeño")
+        if tests >= 4:
+            score += 12; evidence.append(f"Soporte probado/rechazado {tests} veces")
+        elif tests >= 2:
+            score += 7; evidence.append(f"Soporte probado/rechazado {tests} veces")
+        if pressure["buy_pct"] >= 55:
+            score += 8; evidence.append("Presión compradora estimada dominante")
+        if pressure["change"] >= 2.5:
+            score += 8; evidence.append("Presión estimada girando al alza")
+        if md["improving"]:
+            score += 7; evidence.append("MACD diario mejorando")
+        if md["bias"] == "ALCISTA":
+            score += 4
+        if mw["available"] and mw["improving"]:
+            score += 6; evidence.append("MACD semanal mejorando")
+        if mw["available"] and mw["bias"] == "ALCISTA":
+            score += 4
+        distance = max(0.0, (cd["high"] - price) / price * 100.0)
+        if distance <= max(2.0, cd["atr"] / price * 150.0):
+            score += 8; evidence.append("Precio próximo al techo de la base")
+        if price > c4["high"] * 1.025:
+            score -= 12; warnings.append("Precio ya se alejó de la base 4H")
+        if item["change24h_pct"] > 25:
+            score -= 10; warnings.append("Subida 24h muy extendida: riesgo de llegar tarde")
+        if item["change24h_pct"] < 0:
+            score -= 8; warnings.append("Rendimiento 24h negativo")
+        if item["range24h_pct"] > 45:
+            score -= 6; warnings.append("Rango 24h extremo: volatilidad elevada")
+        if c4["width_pct"] > 30:
+            score -= 10; warnings.append("Base 4H demasiado amplia")
+        score = max(0, min(100, int(round(score))))
+        if score >= 70 and distance <= 3.5 and item["change24h_pct"] <= 25:
+            status = "PREEXPANSION"
+        elif item["change24h_pct"] > 25:
+            status = "EXTENDIDA"
+        elif score >= 55:
+            status = "VIGILAR"
+        else:
+            status = "OBSERVACION"
+        return {
+            **item, "technical_score": score, "status": status,
+            "support_4h": support, "support_tests": tests,
+            "distance_to_daily_high_pct": distance,
+            "compression_4h_pct": c4["width_pct"], "atr_ratio_4h": c4["atr_ratio"],
+            "volume_contraction_4h": c4["vol_ratio"],
+            "pressure_proxy_1h": pressure, "macd_daily": md, "macd_weekly": mw,
+            "technical_evidence": evidence, "technical_warning": "; ".join(warnings),
+            "last_closed_4h": int(h4["time"].iloc[-1]),
+        }
     except Exception as exc:
-        logging.warning("Analysis failed %s: %s", symbol, exc)
-        return []
+        logging.warning("Análisis fallido %s: %s", symbol, exc)
+        return {**item, "technical_score": 0, "status": "ERROR DE DATOS",
+                "technical_evidence": [], "technical_warning": str(exc)[:240]}
 
 
-def format_alert(s):
-    color = "🟢" if s["side"] == "LONG" else "🔴"
-    pressure = s["pressure"]
-    md, mw = s["macd_daily"], s["macd_weekly"]
-    evidence = "\n".join("• " + x for x in s["evidence"][:8]) or "• Evidencia técnica mixta"
-    return (
-        f"🚨 <b>RADAR DE EXPANSIONES · {s['score']}/100</b>\n"
-        f"{color} <b>{s['symbol']} · {s['side']}</b>\n"
-        f"<b>{s['status']}</b>\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"Precio: <code>{s['price']:.8g}</code>\n"
-        f"Nivel de activación: <code>{s['trigger']:.8g}</code> ({s['distance_pct']:.2f}%)\n"
-        f"Nivel defendido: <code>{s['support_resistance']:.8g}</code> · {s['defended']} defensas estimadas\n"
-        f"Compresión 4H: rango {s['range_pct']:.2f}% · ATR relativo {s['atr_ratio_4h']:.2f}x\n"
-        f"Volumen de base: {s['vol_contraction']:.2f}x mediana previa\n"
-        f"Presión OHLCV 1H: compra {pressure['buy']:.1f}% / venta {pressure['sell']:.1f}%\n"
-        f"Cambio de presión: {pressure['change']:+.2f}\n"
-        f"MACD diario: {md['bias']} · hist {md['hist']:.6g} · pendiente {md['slope']:.6g}\n"
-        f"MACD semanal: {mw['bias']} · hist {mw['hist']:.6g} · pendiente {mw['slope']:.6g}\n"
-        f"━━━━━━━━━━━━━━━━━━\n<b>POR QUÉ ESTÁ EN EL TOP</b>\n{evidence}\n"
-        f"━━━━━━━━━━━━━━━━━━\n"
-        f"Volumen 24H: {s['quoteVol24']:,.0f} USDT\n"
-        f"🕒 {datetime.now().strftime('%Y-%m-%d %H:%M UTC')}\n"
-        f"<i>Radar anticipatorio, no entrada garantizada. Presión estimada desde OHLCV; no es delta/CVD real. Esperar confirmación y controlar riesgo.</i>"
+def json_safe(value):
+    if isinstance(value, dict):
+        return {str(k): json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [json_safe(v) for v in value]
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (np.floating,)):
+        return float(value)
+    if isinstance(value, (np.bool_,)):
+        return bool(value)
+    if pd.isna(value) if isinstance(value, (float, np.floating)) else False:
+        return None
+    return value
+
+
+def write_reports(rows, cg_status, started_at):
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    generated = datetime.now(timezone.utc).isoformat()
+    report = {
+        "generated_utc": generated,
+        "strategy": "TOP 20 TRENDING 24H - LONG ONLY",
+        "trending_source_status": cg_status,
+        "selection_note": (
+            "CoinGecko aporta atención por búsquedas recientes (hasta 15 monedas en su endpoint). "
+            "Se completa hasta 20 con actividad y momentum positivo de Bitunix, claramente etiquetados. "
+            "Trending score no es probabilidad de subida."
+        ),
+        "started_at_utc": started_at,
+        "count": len(rows),
+        "candidates": [json_safe(row) for row in rows],
+    }
+    (REPORT_DIR / "latest_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    fields = [
+        "trending_rank", "symbol", "coin_name", "discovery_type", "trend_source",
+        "trending_score", "coingecko_rank", "change24h_pct", "quoteVol24",
+        "technical_score", "status", "price", "support_4h", "support_tests",
+        "distance_to_daily_high_pct", "technical_warning"
+    ]
+    with (REPORT_DIR / "latest_report.csv").open("w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({k: row.get(k) for k in fields})
+    lines = [
+        "# Radar Diario — TOP 20 Trending 24h (LONG only)", "",
+        f"- Generado UTC: {generated}",
+        f"- Estado CoinGecko: {cg_status}",
+        f"- Candidatas: {len(rows)}",
+        "- La puntuación trending mide descubrimiento/actividad, no probabilidad de ganar.",
+        "- La puntuación técnica es una clasificación heurística, no una probabilidad calibrada.",
+        "- La presión es un proxy OHLCV; no equivale a Delta/CVD real.", "",
+        "| # | Contrato | Origen trending | Cambio 24h | Volumen 24h USDT | Trending | Técnico | Estado |",
+        "|---:|---|---|---:|---:|---:|---:|---|",
+    ]
+    for row in rows:
+        lines.append(
+            f"| {row['trending_rank']} | {row['symbol']} | {row['discovery_type']} | "
+            f"{row['change24h_pct']:.2f}% | {row['quoteVol24']:.0f} | "
+            f"{row['trending_score']:.1f} | {row.get('technical_score', 0)} | {row.get('status', '')} |"
+        )
+    lines.extend(["", "## Detalle por candidata", ""])
+    for row in rows:
+        lines.extend([
+            f"### {row['trending_rank']}. {row['symbol']} — {row.get('status', '')}",
+            f"- Nombre: {row.get('coin_name', row['base'])}",
+            f"- Fuente: {row.get('trend_source', '')}",
+            f"- Variación 24h: {row['change24h_pct']:.2f}%",
+            f"- Volumen 24h: {row['quoteVol24']:.0f} USDT",
+            f"- Score trending: {row['trending_score']:.1f}/100",
+            f"- Score técnico LONG: {row.get('technical_score', 0)}/100",
+            f"- Precio: {row['price']:.10g}",
+            f"- Soporte 4H estimado: {row.get('support_4h', 0):.10g}",
+            f"- Distancia al máximo de base diaria: {row.get('distance_to_daily_high_pct', 0):.2f}%",
+            f"- Evidencia: {', '.join(row.get('technical_evidence', [])) or 'Sin evidencia técnica destacable'}",
+            f"- Advertencias: {row.get('technical_warning') or 'Ninguna detectada por reglas básicas'}",
+            "",
+        ])
+    (REPORT_DIR / "latest_report.md").write_text("\n".join(lines), encoding="utf-8")
+    (REPORT_DIR / "run_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
 
-def select_alert_candidates(results, max_total=MAX_ALERTS_TOTAL, max_per_side=MAX_ALERTS_PER_SIDE):
-    """Select a balanced shortlist, retaining only the strongest side per symbol."""
-    best_by_symbol = {}
-    for row in sorted(results, key=lambda x: x["score"], reverse=True):
-        best_by_symbol.setdefault(row["symbol"], row)
-    eligible = [
-        row for row in best_by_symbol.values()
-        if row["score"] >= 72 and row["status"] == "PREEXPANSION"
-    ]
-    selected = []
-    counts = {"LONG": 0, "SHORT": 0}
-    for side in ("LONG", "SHORT"):
-        for row in eligible:
-            if row["side"] == side and counts[side] < max_per_side:
-                selected.append(row)
-                counts[side] += 1
-    selected.sort(key=lambda x: x["score"], reverse=True)
-    return selected[:max_total]
+def append_history(rows):
+    cutoff = time.time() - 90 * 86400
+    kept = []
+    if os.path.exists(HISTORY_FILE):
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                    stamp = datetime.fromisoformat(row["created"].replace("Z", "+00:00")).timestamp()
+                    if stamp >= cutoff:
+                        kept.append(json.dumps(row, ensure_ascii=False))
+                except Exception:
+                    continue
+    now = datetime.now(timezone.utc).isoformat()
+    for row in rows:
+        entry = dict(row)
+        entry["created"] = now
+        kept.append(json.dumps(json_safe(entry), ensure_ascii=False))
+    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        f.write("\n".join(kept) + ("\n" if kept else ""))
 
 
 def main():
-    logging.info("Iniciando RADAR DE EXPANSIONES")
-    if not TOKEN or not CHAT_ID:
-        logging.error("Configura TELEGRAM_TOKEN y TELEGRAM_CHAT_ID")
-        return
+    started = datetime.now(timezone.utc).isoformat()
+    logging.info("Iniciando TOP 20 TRENDING 24H — LONG ONLY")
+    cg_rows, cg_status = fetch_coingecko_trending()
+    logging.info("CoinGecko trending: %s (%d monedas)", cg_status, len(cg_rows))
     universe = market_universe()
-    logging.info("Universo líquido: %d símbolos", len(universe))
-    if not universe:
-        return
-    state = load_state()
-    prune_history(days=30)
-    results = []
+    logging.info("Contratos cripto USDT elegibles: %d", len(universe))
+    top20 = select_trending_top20(universe, cg_rows, cg_status)
+    logging.info("Top trending emparejado con Bitunix: %d", len(top20))
+
+    analyzed = []
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-        futures = [pool.submit(analyze_symbol, item) for item in universe]
+        futures = [pool.submit(analyze_long, item) for item in top20]
         for future in as_completed(futures):
-            results.extend(future.result())
-    results.sort(key=lambda x: x["score"], reverse=True)
-    # Log the full ranked board every run so later research can evaluate early candidates.
-    for rank, row in enumerate(results[:25], 1):
-        row["rank"] = rank
-        append_history(row)
-    # Balanced shortlist: up to 3 LONG and 3 SHORT, never duplicate one symbol
-    # with contradictory directions in the same Telegram batch.
-    sent = 0
-    now = time.time()
-    shortlist = select_alert_candidates(results)
-    logging.info("Candidatas elegibles equilibradas: %d (LONG %d | SHORT %d)",
-                 len(shortlist),
-                 sum(1 for x in shortlist if x["side"] == "LONG"),
-                 sum(1 for x in shortlist if x["side"] == "SHORT"))
-    for row in shortlist:
-        key = row["symbol"] + "_" + row["side"]
-        previous = state.get(key, {})
-        last_sent = float(previous.get("sent_at", 0))
-        same_candle = previous.get("candle_id") == row["candle_id"]
-        if same_candle or now - last_sent < COOLDOWN_HOURS * 3600:
-            continue
-        if telegram(format_alert(row)):
-            state[key] = {"sent_at": now, "candle_id": row["candle_id"], "score": row["score"]}
-            sent += 1
-    save_state(state)
-    logging.info("Fin: %d símbolos | %d setups | %d alertas Telegram", len(universe), len(results), sent)
+            analyzed.append(future.result())
+    analyzed.sort(key=lambda x: (x.get("technical_score", 0), x["trending_score"]), reverse=True)
+    # Keep the original trending rank as well as a separate LONG technical rank.
+    for rank, row in enumerate(analyzed, 1):
+        row["long_opportunity_rank"] = rank
+    write_reports(analyzed, cg_status, started)
+    append_history(analyzed)
+    state = {
+        "last_run_utc": datetime.now(timezone.utc).isoformat(),
+        "trending_source_status": cg_status,
+        "top20_symbols": [row["symbol"] for row in top20],
+    }
+    Path(STATE_FILE).write_text(json.dumps(state, indent=2), encoding="utf-8")
+    pre = sum(1 for row in analyzed if row.get("status") == "PREEXPANSION")
+    logging.info(
+        "Fin correcto: %d/20 analizadas | %d PREEXPANSION | informes JSON/CSV/MD generados.",
+        len(analyzed), pre
+    )
+    logging.info("No se envían alertas por cada moneda: el ranking completo se conserva como informe de ejecución.")
 
 
 if __name__ == "__main__":
