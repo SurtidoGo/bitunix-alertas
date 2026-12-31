@@ -347,8 +347,8 @@ def analyze_long(item):
                     "technical_evidence": [], "technical_warning": "Historial insuficiente para medir compresión."}
         pressure = pressure_proxy(h1)
         md, mw = macd_context(d1), macd_context(w1)
-        support, tests = support_tests(h4, price)
         price = float(item["price"])
+        support, tests = support_tests(h4, price)
         score, evidence, warnings = 0, [], []
 
         if c4["atr_ratio"] < 0.78:
@@ -489,7 +489,7 @@ def write_reports(rows, cg_status, started_at):
     lines.extend(["", "## Detalle por candidata", ""])
     for row in rows:
         lines.extend([
-            f"### {row['trending_rank']}. {row['symbol']} — {row.get('status', '')}",
+            f"### {row['long_opportunity_rank']}. {row['symbol']} — {row.get('status', '')} (trending #{row['trending_rank']})",
             f"- Nombre: {row.get('coin_name', row['base'])}",
             f"- Fuente: {row.get('trend_source', '')}",
             f"- Variación 24h: {row['change24h_pct']:.2f}%",
