@@ -1,4 +1,4 @@
-name: Bitunix Radar de Expansiones
+name: Bitunix TOP 20 Trending 24h - LONG
 
 on:
   schedule:
@@ -9,15 +9,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: bitunix-scanner-diario
+  group: bitunix-trending-diario
   cancel-in-progress: false
 
 jobs:
-  radar-expansiones:
+  radar-trending:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Descargar código Diario
+      - name: Descargar código de la rama Diario
         uses: actions/checkout@v4
         with:
           ref: Diario
@@ -25,33 +25,35 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Restaurar estado e historial del radar
+          cache: pip
+      - name: Restaurar historial prospectivo
         uses: actions/cache@v4
         with:
           path: |
             expansion_state.json
             expansion_candidates.jsonl
-          key: bitunix-expansion-state-${{ github.run_id }}
+          key: trending-diario-state-${{ github.run_id }}
           restore-keys: |
-            bitunix-expansion-state-
+            trending-diario-state-
       - name: Instalar dependencias
         run: pip install -r requirements.txt
-      - name: Comprobar sintaxis y pruebas del radar
+      - name: Validar sintaxis y pruebas
         run: |
           python -m py_compile expansion_scanner.py
-          python -m unittest discover -s tests -p "test_expansion_scanner.py"
-      - name: Ejecutar radar y enviar alertas al canal Telegram
+          python -m unittest discover -s tests -p "test_expansion_scanner.py" -v
+      - name: Ejecutar ranking TOP 20 Trending 24h - LONG only
         env:
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          EXPANSION_MAX_SYMBOLS: "100"
-          EXPANSION_MIN_QUOTE_VOL: "150000"
+          COINGECKO_DEMO_API_KEY: ${{ secrets.COINGECKO_DEMO_API_KEY }}
+          TRENDING_MIN_QUOTE_VOL: "150000"
         run: python expansion_scanner.py
-      - name: Archivar ranking de candidatas
+      - name: Archivar informe completo y seguimiento
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: expansion-candidates-${{ github.run_id }}
-          path: expansion_candidates.jsonl
-          if-no-files-found: ignore
+          name: top20-trending-long-${{ github.run_id }}
+          path: |
+            reports/
+            expansion_candidates.jsonl
+            expansion_state.json
+          if-no-files-found: warn
           retention-days: 90
