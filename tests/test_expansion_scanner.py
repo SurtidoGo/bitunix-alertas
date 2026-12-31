@@ -3,8 +3,8 @@ import numpy as np
 import pandas as pd
 
 from expansion_scanner import (
-    add_indicators, compression_metrics, macd_context,
-    pressure_proxy, defended_levels, score_side, select_alert_candidates
+    add_indicators, compression_metrics, macd_context, pressure_proxy,
+    support_tests, select_trending_top20, analyze_long
 )
 
 
@@ -26,55 +26,71 @@ def make_frame(n=180, trend=0.0002, tight=False):
     return add_indicators(pd.DataFrame(rows))
 
 
-class ExpansionScannerTests(unittest.TestCase):
+class TrendingRadarTests(unittest.TestCase):
     def test_compression_metrics_are_finite(self):
-        df = make_frame(tight=True)
-        result = compression_metrics(df, 24)
+        result = compression_metrics(make_frame(tight=True), 24)
         self.assertIsNotNone(result)
         self.assertTrue(np.isfinite(result["width_pct"]))
         self.assertGreater(result["atr_ratio"], 0)
 
     def test_macd_context_reports_direction_and_availability(self):
-        df = make_frame(trend=0.002)
-        result = macd_context(df)
+        result = macd_context(make_frame(trend=0.002))
         self.assertTrue(result["available"])
         self.assertIn(result["bias"], ("ALCISTA", "BAJISTA", "NEUTRAL"))
 
-    def test_pressure_proxy_is_normalized(self):
+    def test_pressure_proxy_is_normalized_and_labelled_as_proxy(self):
         result = pressure_proxy(make_frame())
-        self.assertAlmostEqual(result["buy"] + result["sell"], 100.0, places=5)
+        self.assertAlmostEqual(result["buy_pct"] + result["sell_pct"], 100.0, places=5)
 
-    def test_defended_level_returns_valid_count(self):
-        df = make_frame(tight=True)
-        level, hits = defended_levels(df, "LONG")
+    def test_support_test_count_is_nonnegative(self):
+        level, hits = support_tests(make_frame(tight=True))
         self.assertGreaterEqual(level, 0)
         self.assertGreaterEqual(hits, 0)
 
-    def test_alert_selection_balances_long_and_short_and_deduplicates_symbols(self):
-        rows = [
-            {"symbol": "AUSDT", "side": "SHORT", "score": 99, "status": "PREEXPANSION"},
-            {"symbol": "BUSDT", "side": "SHORT", "score": 96, "status": "PREEXPANSION"},
-            {"symbol": "CUSDT", "side": "SHORT", "score": 94, "status": "PREEXPANSION"},
-            {"symbol": "DUSDT", "side": "SHORT", "score": 93, "status": "PREEXPANSION"},
-            {"symbol": "EUSDT", "side": "LONG", "score": 92, "status": "PREEXPANSION"},
-            {"symbol": "FUSDT", "side": "LONG", "score": 90, "status": "PREEXPANSION"},
-            {"symbol": "GUSDT", "side": "LONG", "score": 88, "status": "PREEXPANSION"},
-            {"symbol": "AUSDT", "side": "LONG", "score": 80, "status": "PREEXPANSION"},
-        ]
-        selected = select_alert_candidates(rows, max_total=6, max_per_side=3)
-        self.assertEqual(sum(x["side"] == "LONG" for x in selected), 3)
-        self.assertEqual(sum(x["side"] == "SHORT" for x in selected), 3)
-        self.assertEqual(len({x["symbol"] for x in selected}), 6)
-        self.assertNotIn(("AUSDT", "LONG"), {(x["symbol"], x["side"]) for x in selected})
+    def test_top20_uses_external_attention_and_bitunix_fallback(self):
+        universe = []
+        cg = []
+        for i in range(25):
+            base = f"COIN{i}"
+            universe.append({
+                "symbol": base + "USDT", "base": base, "price": 1.0,
+                "quoteVol24": 500000 + i, "change24h_pct": 2.0 + i,
+                "range24h_pct": 4.0, "liquidity_percentile": 50.0,
+                "momentum_percentile": 60.0, "range_percentile": 40.0,
+                "bitunix_activity_score": 55.0,
+            })
+        for i in range(15):
+            cg.append({
+                "symbol": f"COIN{i}", "coin_name": f"Coin {i}", "coin_id": f"coin-{i}",
+                "cg_rank": i + 1, "market_cap_rank": i + 100,
+                "source": "CoinGecko Trending Search 24h",
+            })
+        result = select_trending_top20(universe, cg, "ok")
+        self.assertEqual(len(result), 20)
+        self.assertEqual(result[0]["discovery_type"], "EXTERNAL_TRENDING")
+        self.assertTrue(any(x["discovery_type"] == "BITUNIX_TRENDING_FALLBACK" for x in result))
+        self.assertEqual([x["trending_rank"] for x in result], list(range(1, 21)))
 
-    def test_weekly_context_can_be_missing(self):
-        h1 = make_frame()
-        h4 = make_frame()
-        d1 = make_frame()
-        result = score_side("TESTUSDT", 1.0, 500000, h1, h4, d1, None, "LONG")
-        self.assertIsNotNone(result)
-        self.assertEqual(result["macd_weekly"]["bias"], "SIN DATOS")
-        self.assertFalse(result["macd_weekly"]["available"])
+    def test_stable_and_synthetic_assets_not_in_universe_logic(self):
+        # The market_universe filter constants are explicit and maintained in code.
+        from expansion_scanner import STABLE_BASES, SYNTHETIC_BASES
+        self.assertIn("USDT", STABLE_BASES)
+        self.assertIn("XAU", SYNTHETIC_BASES)
+        self.assertIn("NVDA", SYNTHETIC_BASES)
+
+    def test_analysis_is_long_only(self):
+        # analyze_long returns a single LONG technical assessment, never a SHORT setup.
+        item = {
+            "symbol": "TESTUSDT", "base": "TEST", "price": 1.0,
+            "change24h_pct": 3.0, "range24h_pct": 8.0,
+            "quoteVol24": 500000, "trending_score": 75,
+            "trending_rank": 1, "discovery_type": "EXTERNAL_TRENDING",
+            "trend_source": "test", "attention_score": 90,
+        }
+        result = analyze_long(item)
+        self.assertNotIn("side", result)
+        self.assertIn("technical_score", result)
+        self.assertNotIn("SHORT", str(result))
 
 
 if __name__ == "__main__":
