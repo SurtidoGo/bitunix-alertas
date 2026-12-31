@@ -1,30 +1,38 @@
-# Radar de Expansiones — Diario
+# Radar Diario — TOP 20 Trending 24h (LONG only)
 
 ## Objetivo
-Encontrar contratos USDT que todavía están formando una base comprimida y se acercan a una posible expansión. El radar ordena candidatas; no ejecuta operaciones y no interpreta una base como acumulación institucional demostrada.
+Descubrir las 20 criptomonedas más destacadas durante las últimas 24 horas, comprobar cuáles tienen contrato perpetuo USDT abierto en Bitunix y clasificarlas exclusivamente por oportunidad técnica LONG. No abre operaciones ni emite órdenes de compra.
 
-## Flujo de análisis
-- Universo: contratos perpetuos USDT abiertos, ordenados por volumen cotizado de 24 h. Por defecto se analizan los 100 más líquidos con al menos 150.000 USDT de volumen cotizado.
-- Temporalidades: 1W y 1D para contexto MACD; 1D para bases de varias semanas; 4H para compresión y niveles; 1H para presión OHLCV estimada.
-- Compresión: rango de la base, ATR relativo frente al periodo previo, velas de cuerpo pequeño y contracción del volumen.
-- Niveles: agrupación de mínimos/máximos cercanos y recuento de cierres que rechazan la zona.
-- Presión: proxy derivado de posición del cierre, cuerpo y volumen cotizado. No es delta real, CVD ni identificación de compradores institucionales.
-- Dirección: puntúa LONG y SHORT por separado. MACD semanal/diario es contexto, no bloqueo rígido.
-- Activación: distancia al extremo de la base diaria. La alerta es preexpansión, no una orden de entrada.
+## Dos etapas separadas
+1. **Descubrimiento trending:** CoinGecko `/search/trending` aporta atención por búsquedas recientes (su endpoint devuelve hasta 15 monedas en el plan estándar). Se empareja por símbolo con contratos cripto USDT abiertos de Bitunix.
+2. **Cobertura hasta 20:** si faltan monedas externas con contrato Bitunix, se completa la lista con monedas que muestran actividad y momentum positivo en Bitunix. El informe las etiqueta como `BITUNIX_TRENDING_FALLBACK`; no se presentan como populares en redes ni como trending social.
 
-## Alertas
-- Ranking interno de todas las candidatas analizadas.
-- Telegram solo para puntuación >=72 y estado PREEXPANSION.
-- Máximo 5 avisos por ejecución; enfriamiento de 6 horas por símbolo/dirección y no repetir la misma vela 4H.
-- Cada aviso incluye nivel de activación, defensas estimadas, compresión, presión proxy y MACD diario/semanal.
-- Historial JSONL: `expansion_candidates.jsonl`; estado anti-duplicados: `expansion_state.json`.
+El score trending combina atención externa (60%) y actividad/momentum Bitunix (40%) para monedas CoinGecko. Las candidatas de respaldo se ordenan con actividad/momentum Bitunix. Los percentiles se calculan sobre el universo elegible del propio exchange. Si CoinGecko no responde o limita la API, el estado queda registrado y el radar utiliza el respaldo de Bitunix. No inventa rankings externos.
 
-## Lo aprendido de los backtests anteriores
-Los ensayos retrospectivos de V7 mostraron que añadir presión/volumen/momentum como filtros obligatorios redujo el porcentaje de acierto y no mejoró la evidencia. Los ensayos PA/volumen y Donchian también dieron resultados netos negativos bajo sus supuestos. Por eso este radar usa esas variables como puntuación/contexto, no como veto absoluto ni como garantía de ventaja.
-Los estudios de expansión anteriores no demostraron rentabilidad predictiva. Las etiquetas y puntuaciones iniciales son hipótesis operativas que deben evaluarse prospectivamente y con backtests sin fuga de información.
+## Filtros de universo
+- Solo contratos perpetuos abiertos con cotización USDT.
+- Excluye stablecoins, metales, índices y referencias a acciones/tokenizados mediante lista explícita.
+- Volumen mínimo por defecto: 150.000 USDT en 24h (`TRENDING_MIN_QUOTE_VOL`).
+- El universo se construye con tickers y contratos públicos de Bitunix; no requiere claves privadas ni permisos de trading.
 
-## Validación pendiente
-Antes de confiar en las puntuaciones, comparar las candidatas guardadas con el movimiento posterior desde el momento exacto de cada registro: MFE, MAE, tiempo hasta expansión, rupturas fallidas, costes, spread y slippage. Separar por dirección, liquidez y régimen de mercado. Evitar usar velas futuras al construir el ranking.
+## Análisis LONG
+- Contexto 1W/1D: MACD y pendiente; no son bloqueos rígidos.
+- Estructura 4H: compresión, rango y soportes aproximados repetidamente defendidos.
+- Confirmación 1H: proxy de presión basado en OHLCV, claramente identificado como estimación y no como Delta/CVD real.
+- Se penalizan subidas 24h demasiado extendidas, rango extremo y precio alejado de la base.
+- Se muestran dos puntuaciones distintas: `trending_score` (descubrimiento) y `technical_score` (calidad técnica heurística). Ninguna es probabilidad de ganar.
+- Estados: PREEXPANSION, VIGILAR, EXTENDIDA, OBSERVACION y DATOS INSUFICIENTES.
 
-## Ejecución
-El workflow `.github/workflows/scanner-diario.yml` ejecuta `expansion_scanner.py` cada 10 minutos y envía alertas al chat/canal definido por los secrets `TELEGRAM_TOKEN` y `TELEGRAM_CHAT_ID`. El schedule de GitHub Actions puede retrasarse y no es una ejecución exacta al minuto.
+## Informes y persistencia
+Cada ejecución crea:
+- `reports/latest_report.json`: datos completos, fuente, métricas y evidencia por moneda.
+- `reports/latest_report.csv`: tabla resumida para revisar/filtrar.
+- `reports/latest_report.md`: informe legible con detalle de las 20.
+- `expansion_candidates.jsonl`: historial prospectivo de las candidatas, conservado hasta 90 días cuando se restaura el estado del workflow.
+- `expansion_state.json`: última ejecución y lista de símbolos.
+
+GitHub Actions publica esos archivos como artefacto con retención de 90 días. El workflow se ejecuta cada 10 minutos; GitHub puede retrasar los cron. La entrega por correo no se activa todavía porque falta configurar un proveedor de envío y sus secretos de forma segura.
+
+## Limitaciones y validación
+El endpoint trending de CoinGecko mide búsquedas/interés en su plataforma, no todo el interés social de internet. La actividad Bitunix no equivale a popularidad social. Los símbolos pueden colisionar entre proyectos; el informe conserva nombre/ID de CoinGecko cuando existe, pero el emparejamiento final exige contrato USDT en Bitunix.
+La puntuación técnica es una hipótesis de ranking, no una estrategia validada. Los ensayos anteriores no demostraron una ventaja rentable para filtros rígidos de volumen/presión; por eso esas variables aportan contexto y no se tratan como confirmación institucional. Se requiere seguimiento prospectivo de MFE/MAE, rupturas fallidas, costes, spread y slippage antes de confiar en el ranking.
