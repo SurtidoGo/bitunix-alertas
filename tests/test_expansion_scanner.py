@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
@@ -79,7 +80,6 @@ class TrendingRadarTests(unittest.TestCase):
         self.assertIn("NVDA", SYNTHETIC_BASES)
 
     def test_analysis_is_long_only(self):
-        # analyze_long returns a single LONG technical assessment, never a SHORT setup.
         item = {
             "symbol": "TESTUSDT", "base": "TEST", "price": 1.0,
             "change24h_pct": 3.0, "range24h_pct": 8.0,
@@ -87,7 +87,9 @@ class TrendingRadarTests(unittest.TestCase):
             "trending_rank": 1, "discovery_type": "EXTERNAL_TRENDING",
             "trend_source": "test", "attention_score": 90,
         }
-        result = analyze_long(item)
+        frame = make_frame(tight=True)
+        with patch("expansion_scanner.candles", side_effect=[frame, frame, frame, None]):
+            result = analyze_long(item)
         self.assertNotIn("side", result)
         self.assertIn("technical_score", result)
         self.assertNotIn("SHORT", str(result))
