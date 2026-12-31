@@ -410,6 +410,7 @@ def analyze_long(item):
         return {
             **item, "technical_score": score, "status": status,
             "support_4h": support, "support_tests": tests,
+            "support_distance_pct": ((price - support) / price * 100.0) if support > 0 else None,
             "distance_to_daily_high_pct": distance,
             "compression_4h_pct": c4["width_pct"], "atr_ratio_4h": c4["atr_ratio"],
             "volume_contraction_4h": c4["vol_ratio"],
@@ -462,7 +463,7 @@ def write_reports(rows, cg_status, started_at):
         "trending_rank", "symbol", "coin_name", "discovery_type", "trend_source",
         "trending_score", "coingecko_rank", "change24h_pct", "quoteVol24",
         "technical_score", "status", "price", "support_4h", "support_tests",
-        "distance_to_daily_high_pct", "technical_warning"
+        "support_distance_pct", "distance_to_daily_high_pct", "technical_warning"
     ]
     with (REPORT_DIR / "latest_report.csv").open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
@@ -498,6 +499,7 @@ def write_reports(rows, cg_status, started_at):
             f"- Score técnico LONG: {row.get('technical_score', 0)}/100",
             f"- Precio: {row['price']:.10g}",
             f"- Soporte 4H cercano estimado: {row.get('support_4h', 0):.10g}",
+            f"- Distancia al soporte cercano: {row.get('support_distance_pct') if row.get('support_distance_pct') is not None else 'Sin soporte cercano válido'}",
             f"- Distancia al máximo de base diaria: {row.get('distance_to_daily_high_pct', 0):.2f}%",
             f"- Evidencia: {', '.join(row.get('technical_evidence', [])) or 'Sin evidencia técnica destacable'}",
             f"- Advertencias: {row.get('technical_warning') or 'Ninguna detectada por reglas básicas'}",
