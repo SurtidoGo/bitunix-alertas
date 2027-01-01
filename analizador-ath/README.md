@@ -10,6 +10,7 @@ GitHub Actions → Analizador ATH - estructura y plan → Run workflow.
 ## Datos y análisis
 La fuente principal de mercado es la API pública de futuros de Bitunix (fapi.bitunix.com), sin API keys:
 - Velas cerradas 15m, 1h, 4h y 1D.
+- Histórico configurable de 2–30 días para 15m/1h; contexto ampliado mínimo de 14 días en 4H y 60 días en 1D para que SMA50 no quede sin datos.
 - Paginación histórica de velas 15m para cubrir la ventana pedida (mínimo 48 horas).
 - Precio/ticker del mismo contrato en Bitunix.
 - Pivotes y zonas agrupadas de soporte/resistencia.
