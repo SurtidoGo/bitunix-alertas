@@ -215,15 +215,17 @@ def select_trending_top20(universe, cg_rows, cg_status):
 
 
 def candles(symbol, interval, limit=200):
-    data = bitunix_get("/api/v1/futures/market/kline", {
-        "symbol": symbol, "interval": interval, "limit": limit, "type": "LAST_PRICE"
-    })
-    minimum = 70
+    duration = {"15m": 900000, "1h": 3600000, "4h": 14400000,
+                "1d": 86400000, "1w": 604800000}[interval]
+    minimum_raw = {"15m": 55, "1h": 92, "4h": 90, "1d": 76, "1w": 35}[interval]
+    now_ms = int(time.time() * 1000)
+    # Bitunix usa endTime como límite exclusivo alineado a la apertura del intervalo.
+    end_time = (now_ms // duration) * duration
+    params = {"symbol": symbol, "interval": interval, "endTime": end_time,
+              "limit": min(int(limit), 200), "type": "LAST_PRICE"}
+    data = bitunix_get("/api/v1/futures/market/kline", params=params)
     if not isinstance(data, list):
         logging.warning("Kline %s %s: respuesta vacía o formato inesperado (%s)", symbol, interval, type(data).__name__)
-        return None
-    if len(data) < minimum:
-        logging.info("Kline %s %s: Bitunix devolvió %d velas (mínimo %d)", symbol, interval, len(data), minimum)
         return None
     frame = pd.DataFrame(data)
     cols = ["open", "high", "low", "close", "quoteVol", "time"]
@@ -234,11 +236,9 @@ def candles(symbol, interval, limit=200):
     for col in cols:
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
     frame = frame.dropna(subset=cols).sort_values("time").drop_duplicates("time").reset_index(drop=True)
-    duration = {"15m": 900000, "1h": 3600000, "4h": 14400000, "1d": 86400000, "1w": 604800000}[interval]
-    now_ms = int(time.time() * 1000)
     frame = frame[frame["time"] + duration <= now_ms]
-    if len(frame) < minimum:
-        logging.info("Kline %s %s: quedan %d velas cerradas de %d recibidas", symbol, interval, len(frame), len(data))
+    if len(frame) < minimum_raw:
+        logging.info("Kline %s %s: %d velas cerradas; mínimo operativo %d", symbol, interval, len(frame), minimum_raw)
         return None
     return add_indicators(frame)
 
