@@ -9,7 +9,7 @@ not included and must be allowed for separately before execution.
 def build_risk_plan(entry_price, support_4h, base_low_4h, atr_4h,
                     technical_score=0, hype_confirmed=False,
                     pullback_confirmed=False, h1_trend_ok=False,
-                    h4_structure_ok=False, max_risk_usdt=10.0):
+                    h4_structure_ok=False, entry_reviewable=False, max_risk_usdt=10.0):
     try:
         entry = float(entry_price)
         atr = float(atr_4h)
@@ -43,8 +43,8 @@ def build_risk_plan(entry_price, support_4h, base_low_4h, atr_4h,
 
     score = int(technical_score or 0)
     very_clear = bool(score >= 80 and hype_confirmed and pullback_confirmed
-                      and h1_trend_ok and h4_structure_ok)
-    leverage = 3 if very_clear else (1 if score < 55 else 2)
+                      and h1_trend_ok and h4_structure_ok and entry_reviewable)
+    leverage = 3 if very_clear else (2 if entry_reviewable and score >= 55 else 1)
     notional = float(max_risk_usdt) / stop_fraction
     quantity = notional / entry
     margin = notional / leverage
