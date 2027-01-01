@@ -30,6 +30,17 @@ class HypeBaseTests(unittest.TestCase):
         r=analyze_hype_base(self.frame(True),current_price=9.4)
         self.assertEqual(r["hype_stage"],"RUPTURA_FALLIDA_BASE_PERDIDA")
 
+
+    def test_single_wick_sweep_does_not_invalidate_defended_base(self):
+        d=self.frame()
+        d.loc[82,"low"]=9.2
+        d.loc[82,"close"]=10.0
+        d.loc[82,"open"]=9.7
+        r=analyze_hype_base(d,current_price=10.4)
+        self.assertEqual(r["hype_stage"],"RETEST_BASE_DEFENDIDA")
+        self.assertTrue(r["base_sweep_wick"])
+        self.assertFalse(r["base_floor_close_breach"])
+
     def test_retest_without_reclaim_waits(self):
         d=self.frame()
         d.loc[89,"close"]=10.0
