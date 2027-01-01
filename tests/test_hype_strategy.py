@@ -9,7 +9,7 @@ class HypeBaseTests(unittest.TestCase):
   rows=[{"time":i*14400000,"open":10,"high":10.2,"low":9.8,"close":10.05,"quoteVol":100} for i in range(90)]
   rows[72].update({"high":11.2,"close":11,"quoteVol":350})
   for i in range(73,90): rows[i].update({"open":10.8,"high":11,"low":10.25,"close":10.7,"quoteVol":120})
-  r=analyze_hype_base(pd.DataFrame(rows),10.9)
+  r=analyze_hype_base(pd.DataFrame(rows),10.4)
   self.assertEqual(r["hype_stage"],"RETEST_BASE_DEFENDIDA")
   self.assertTrue(r["hype_confirmed"])
  def test_failed_base(self):
