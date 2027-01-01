@@ -1,75 +1,311 @@
 #!/usr/bin/env python3
-"""Public-market snapshot for a crypto symbol; standard library only."""
+"""Bitunix-first market structure analyzer. Public data only; never places orders."""
 import argparse
 import json
+import math
+import statistics
+import sys
 import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-UA = "SurtidoGo-ATH-Research/1.0"
+BASE_URL = "https://fapi.bitunix.com"
+UA = "SurtidoGo-ATH-Analyzer/2.0"
+INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
+LIMIT = 200
 
-def get_json(url):
+
+class DataError(RuntimeError):
+    pass
+
+
+def get_json(path, params):
+    url = BASE_URL + path + "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=20) as response:
-        return json.loads(response.read().decode("utf-8"))
+    with urllib.request.urlopen(req, timeout=25) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict) or str(payload.get("code")) != "0":
+        raise DataError("Bitunix API respondió con error: " + str(payload)[:300])
+    return payload.get("data")
+
+
+def fetch_klines(symbol, interval, days):
+    """Paginate backwards using Bitunix endTime (exclusive), then keep closed candles."""
+    step = INTERVAL_MS[interval]
+    wanted = max(1, math.ceil(days * 86_400_000 / step))
+    end = int(time.time() * 1000)
+    rows = []
+    while len(rows) < wanted:
+        batch_limit = min(LIMIT, wanted - len(rows))
+        data = get_json("/api/v1/futures/market/kline", {
+            "symbol": symbol, "interval": interval, "endTime": end,
+            "limit": batch_limit, "type": "LAST_PRICE"
+        })
+        if not isinstance(data, list) or not data:
+            break
+        parsed = []
+        for item in data:
+            try:
+                parsed.append({
+                    "time": int(item["time"]),
+                    "open": float(item["open"]), "high": float(item["high"]),
+                    "low": float(item["low"]), "close": float(item["close"]),
+                    "base_volume": float(item.get("baseVol", 0) or 0),
+                    "quote_volume": float(item.get("quoteVol", 0) or 0),
+                })
+            except (KeyError, TypeError, ValueError):
+                continue
+        if not parsed:
+            break
+        rows.extend(parsed)
+        oldest = min(c["time"] for c in parsed)
+        if oldest >= end or len(parsed) < batch_limit:
+            break
+        end = oldest
+        time.sleep(0.12)
+    unique = {c["time"]: c for c in rows}
+    candles = sorted(unique.values(), key=lambda c: c["time"])
+    now = int(time.time() * 1000)
+    # API says only closed candles are returned; still guard against malformed/future rows.
+    candles = [c for c in candles if c["time"] + step <= now]
+    if len(candles) < min(8, wanted):
+        raise DataError(f"Histórico insuficiente {interval}: {len(candles)} velas")
+    return candles
+
+
+def sma(values, period):
+    return sum(values[-period:]) / period if len(values) >= period else None
+
+
+def atr(candles, period=14):
+    if len(candles) < period + 1:
+        return None
+    trs = []
+    for i in range(1, len(candles)):
+        c, p = candles[i], candles[i - 1]
+        trs.append(max(c["high"] - c["low"], abs(c["high"] - p["close"]), abs(c["low"] - p["close"])))
+    return sum(trs[-period:]) / period
+
+
+def pivots(candles, left=2, right=2):
+    highs, lows = [], []
+    for i in range(left, len(candles) - right):
+        window = candles[i-left:i+right+1]
+        c = candles[i]
+        if c["high"] >= max(x["high"] for x in window):
+            highs.append({"price": c["high"], "time": c["time"], "kind": "high"})
+        if c["low"] <= min(x["low"] for x in window):
+            lows.append({"price": c["low"], "time": c["time"], "kind": "low"})
+    return highs, lows
+
+
+def cluster_levels(points, tolerance_pct=0.0035):
+    groups = []
+    for point in sorted(points, key=lambda x: x["price"]):
+        target = next((g for g in groups if abs(point["price"] - g["price"]) / max(g["price"], 1e-12) <= tolerance_pct), None)
+        if target is None:
+            groups.append({"prices": [point["price"]], "touches": 1, "last_time": point["time"]})
+        else:
+            target["prices"].append(point["price"])
+            target["touches"] += 1
+            target["last_time"] = max(target["last_time"], point["time"])
+    result = []
+    for g in groups:
+        result.append({
+            "price": round(statistics.mean(g["prices"]), 12),
+            "zone_low": round(min(g["prices"]), 12),
+            "zone_high": round(max(g["prices"]), 12),
+            "touches": g["touches"],
+            "last_time": g["last_time"],
+        })
+    return result
+
+
+def structure(candles):
+    highs, lows = pivots(candles)
+    price = candles[-1]["close"]
+    tolerance = max(0.0035, (atr(candles) or price * 0.01) / price * 0.35)
+    supports = [x for x in cluster_levels(lows, tolerance) if x["price"] < price]
+    resistances = [x for x in cluster_levels(highs, tolerance) if x["price"] > price]
+    supports.sort(key=lambda x: (abs(price-x["price"]), -x["touches"]))
+    resistances.sort(key=lambda x: (abs(x["price"]-price), -x["touches"]))
+    recent = candles[-min(20, len(candles)):]
+    return {
+        "last_price": price,
+        "window_high": max(c["high"] for c in candles),
+        "window_low": min(c["low"] for c in candles),
+        "supports": supports[:6],
+        "resistances": resistances[:6],
+        "pivot_highs": highs[-8:],
+        "pivot_lows": lows[-8:],
+        "atr": atr(candles),
+        "range_pct_recent": (max(c["high"] for c in recent) / min(c["low"] for c in recent) - 1) * 100,
+    }
+
+
+def volume_diagnostics(candles):
+    # Compare the latest completed impulse and pullback legs, not unrelated 4h totals.
+    if len(candles) < 24:
+        return {"status": "INSUFFICIENT_DATA"}
+    recent = candles[-24:]
+    ranges = [max(c["high"]-c["low"], 0) for c in recent]
+    # Choose the strongest directional 4-candle run in the last 20 candles.
+    best = None
+    for i in range(0, 16):
+        seg = recent[i:i+4]
+        move = seg[-1]["close"] / max(seg[0]["open"], 1e-12) - 1
+        score = abs(move)
+        if best is None or score > best[0]:
+            best = (score, i, move)
+    _, start, move = best
+    impulse = recent[start:start+4]
+    correction = recent[start+4:start+8]
+    if len(correction) < 4:
+        return {"status": "INSUFFICIENT_DATA"}
+    imp_vol = statistics.mean(c["quote_volume"] for c in impulse)
+    cor_vol = statistics.mean(c["quote_volume"] for c in correction)
+    imp_range = statistics.mean(ranges[start:start+4])
+    cor_range = statistics.mean(ranges[start+4:start+8])
+    ratio = cor_vol / imp_vol if imp_vol > 0 else None
+    return {
+        "status": "OK" if ratio is not None else "INVALID_VOLUME",
+        "impulse_direction": "LONG" if move > 0 else "SHORT",
+        "impulse_change_pct": round(move * 100, 3),
+        "impulse_avg_quote_volume": imp_vol,
+        "pullback_avg_quote_volume": cor_vol,
+        "pullback_to_impulse_volume_ratio": round(ratio, 4) if ratio is not None else None,
+        "pullback_volume_contracting": bool(ratio is not None and ratio < 0.75),
+        "impulse_avg_range": imp_range,
+        "pullback_avg_range": cor_range,
+        "interpretation": (
+            "Volumen de corrección menor que el impulso; posible retroceso sano, requiere confirmación de precio."
+            if ratio is not None and ratio < 0.75 else
+            "La corrección no muestra contracción clara del volumen; no asumir retroceso sano."
+        )
+    }
+
+
+def trend_state(candles):
+    closes = [c["close"] for c in candles]
+    fast, slow = sma(closes, 20), sma(closes, 50)
+    if fast is None or slow is None:
+        return {"state": "INSUFFICIENT_DATA", "sma20": fast, "sma50": slow}
+    state = "BULLISH" if closes[-1] > fast > slow else "BEARISH" if closes[-1] < fast < slow else "MIXED"
+    return {"state": state, "sma20": fast, "sma50": slow, "last_close": closes[-1]}
+
+
+def make_plan(structures, trends, vol):
+    s4, s1, s15 = structures["4h"], structures["1h"], structures["15m"]
+    price = s15["last_price"]
+    nearest_support = s1["supports"][0] if s1["supports"] else None
+    nearest_resistance = s1["resistances"][0] if s1["resistances"] else None
+    aligned = trends["1d"]["state"] == "BULLISH" and trends["4h"]["state"] == "BULLISH"
+    volume_ok = vol.get("pullback_volume_contracting") is True
+    plan = {
+        "bias": "LONG" if aligned else "MIXED_OR_NO_LONG_BIAS",
+        "decision": "WAIT",
+        "entry_zone": None, "stop_loss_reference": None, "take_profit_1": None,
+        "take_profit_2": None, "invalidation": None,
+        "conditions": [
+            "Esperar vela 15m cerrada de rechazo/recuperación en soporte o retesteo.",
+            "La recuperación debe superar el máximo de la vela de rechazo con volumen comprador.",
+            "No entrar si la zona se pierde en cierre 15m/1h o si el precio ya está extendido."
+        ],
+        "reason": "No hay confirmación suficiente para recomendar entrada inmediata."
+    }
+    if not aligned:
+        plan["reason"] = "1D y 4H no están alineados alcistas; no proponer compra por defecto."
+        return plan
+    if nearest_support:
+        low, high = nearest_support["zone_low"], nearest_support["zone_high"]
+        plan["entry_zone"] = {"low": low, "high": high, "basis": "soporte 1H más cercano; esperar reacción y confirmación 15m"}
+        atr15 = s15["atr"] or price * 0.01
+        plan["stop_loss_reference"] = round(low - 0.35 * atr15, 12)
+        if nearest_resistance:
+            plan["take_profit_1"] = nearest_resistance["zone_low"]
+            further = [r for r in s1["resistances"][1:] if r["price"] > nearest_resistance["price"]]
+            if further:
+                plan["take_profit_2"] = further[0]["zone_low"]
+        plan["invalidation"] = f"Cierre 1h por debajo de {low:.12g} y pérdida de la zona de soporte."
+        if price > high * 1.025:
+            plan["decision"] = "WAIT_PULLBACK"
+            plan["reason"] = "Precio separado del soporte; no perseguir. Esperar regreso a la zona."
+        elif volume_ok and trends["1h"]["state"] == "BULLISH":
+            plan["decision"] = "SETUP_IN_REVIEW"
+            plan["reason"] = "Contexto 1D/4H alcista, volumen de retroceso contraído; falta confirmación 15m."
+        else:
+            plan["reason"] = "Soporte localizado, pero falta contracción de volumen o alineación 1H suficiente."
+    else:
+        plan["reason"] = "No se identificó soporte 1H cercano con pivotes suficientes."
+    return plan
+
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--symbol", required=True, help="e.g. MAGMAUSDT")
-    parser.add_argument("--out", default="ath_snapshot.json")
+    parser.add_argument("--symbol", required=True)
+    parser.add_argument("--out", default="ath_analysis.json")
+    parser.add_argument("--days", type=int, default=7, help="Histórico solicitado; mínimo operativo 2 días")
     args = parser.parse_args()
     symbol = args.symbol.upper().replace("/", "").strip()
-    base = symbol[:-4] if symbol.endswith("USDT") else symbol
+    if not symbol.endswith("USDT") or len(symbol) < 6:
+        raise SystemExit("Usa un contrato perpetuo USDT, por ejemplo MAGMAUSDT.")
+    days = max(2, min(args.days, 30))
     result = {
+        "schema_version": "2.0",
         "requested_symbol": symbol,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "sources": {},
+        "exchange": "Bitunix USDT perpetual",
+        "historical_window_days_requested": days,
+        "sources": {"market": "Bitunix public Futures API"},
+        "status": "DATA_INSUFFICIENT",
         "warnings": [
-            "Snapshot is not a trade signal.",
-            "Binance futures data may differ from Bitunix prices.",
-            "Candle-window highs are not guaranteed to be the token's all-time high."
-        ],
+            "Análisis informativo; no ejecuta operaciones ni garantiza resultados.",
+            "Niveles son zonas técnicas calculadas, no órdenes ni precios garantizados.",
+            "Order blocks son aproximaciones algorítmicas; no representan datos institucionales.",
+            "Volumen OHLCV no equivale a CVD, delta ni flujo institucional."
+        ]
     }
-
     try:
-        search = get_json("https://api.coingecko.com/api/v3/search?" +
-                          urllib.parse.urlencode({"query": base}))
-        matches = [c for c in search.get("coins", [])
-                   if c.get("symbol", "").upper() == base]
-        result["coingecko_matches"] = matches[:5]
-        result["sources"]["coingecko_search"] = "https://api.coingecko.com/api/v3/search"
+        ticker_data = get_json("/api/v1/futures/market/tickers", {"symbols": symbol})
+        tickers = ticker_data if isinstance(ticker_data, list) else []
+        ticker = next((x for x in tickers if x.get("symbol") == symbol), None)
+        if not ticker:
+            raise DataError(f"Bitunix no devolvió ticker para {symbol}; verifica el contrato.")
+        result["ticker"] = ticker
+        result["candles"] = {}
+        for interval in ("15m", "1h", "4h", "1d"):
+            result["candles"][interval] = fetch_klines(symbol, interval, days)
+        structures = {tf: structure(cs) for tf, cs in result["candles"].items()}
+        trends = {tf: trend_state(result["candles"][tf]) for tf in ("15m", "1h", "4h", "1d")}
+        vol = volume_diagnostics(result["candles"]["15m"])
+        result["market_structure"] = structures
+        result["trend_alignment"] = trends
+        result["impulse_pullback_volume"] = vol
+        result["operational_plan"] = make_plan(structures, trends, vol)
+        result["data_quality"] = {
+            "candles_by_interval": {tf: len(cs) for tf, cs in result["candles"].items()},
+            "oldest_15m_utc": datetime.fromtimestamp(result["candles"]["15m"][0]["time"]/1000, timezone.utc).isoformat(),
+            "newest_15m_utc": datetime.fromtimestamp(result["candles"]["15m"][-1]["time"]/1000, timezone.utc).isoformat(),
+            "history_15m_hours": round((result["candles"]["15m"][-1]["time"] - result["candles"]["15m"][0]["time"])/3_600_000, 2),
+            "all_required_timeframes_present": True,
+        }
+        if result["data_quality"]["history_15m_hours"] < 47:
+            raise DataError("Bitunix devolvió menos de 48 horas reales de velas 15m.")
+        result["status"] = "ANALYSIS_READY"
     except Exception as exc:
-        result["coingecko_error"] = str(exc)
-
-    try:
-        encoded = urllib.parse.quote(symbol, safe="")
-        ticker = get_json(f"https://fapi.binance.com/fapi/v1/ticker/24hr?symbol={encoded}")
-        premium = get_json(f"https://fapi.binance.com/fapi/v1/premiumIndex?symbol={encoded}")
-        result["binance_futures"] = {"ticker_24h": ticker, "premium_index": premium}
-        result["sources"]["binance_futures"] = "https://fapi.binance.com"
-        for interval in ("15m", "1h", "4h"):
-            rows = get_json(
-                "https://fapi.binance.com/fapi/v1/klines?" +
-                urllib.parse.urlencode({"symbol": symbol, "interval": interval, "limit": 120})
-            )
-            candles = [{
-                "open_time": row[0], "open": row[1], "high": row[2],
-                "low": row[3], "close": row[4], "volume": row[5],
-                "close_time": row[6], "quote_volume": row[7], "trades": row[8]
-            } for row in rows]
-            result.setdefault("candles", {})[interval] = candles
-    except Exception as exc:
-        result["binance_error"] = str(exc)
-
+        result["error"] = str(exc)
+        result["status"] = "DATA_INSUFFICIENT"
+        # Never leave a partial snapshot looking like a complete analysis.
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(result, handle, ensure_ascii=False, indent=2)
     print(json.dumps({
-        "symbol": symbol,
-        "coingecko_matches": len(result.get("coingecko_matches", [])),
-        "binance_data": "binance_futures" in result,
-        "output": args.out
+        "symbol": symbol, "status": result["status"],
+        "error": result.get("error"), "output": args.out
     }, ensure_ascii=False))
+    if result["status"] != "ANALYSIS_READY":
+        return 2
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
