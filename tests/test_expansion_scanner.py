@@ -189,13 +189,14 @@ class TrendingRadarTests(unittest.TestCase):
             plan["position_quantity"] * (10.0 - plan["structural_stop"]),
             10.0, places=6
         )
-        self.assertEqual(plan["risk_leverage"], 2)
+        self.assertEqual(plan["risk_leverage"], 1)
 
     def test_three_x_only_for_very_clear_setup(self):
         plan = build_risk_plan(
             entry_price=10.0, support_4h=9.5, base_low_4h=9.2,
             atr_4h=0.2, technical_score=82, hype_confirmed=True,
             pullback_confirmed=True, h1_trend_ok=True, h4_structure_ok=True,
+            entry_reviewable=True,
         )
         self.assertEqual(plan["risk_leverage"], 3)
 
