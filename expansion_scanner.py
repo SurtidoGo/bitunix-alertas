@@ -442,9 +442,19 @@ def analyze_long(item):
             score += 6; evidence.append("MACD semanal mejorando")
         if mw["available"] and mw["bias"] == "ALCISTA":
             score += 4
-        distance = max(0.0, (cd["high"] - price) / price * 100.0) if cd else None
-        if distance is not None and distance <= max(2.0, cd["atr"] / price * 150.0):
-            score += 8; evidence.append("Precio próximo al techo de la base")
+        # Distancia al máximo de la ventana diaria de compresión (20 velas), no al máximo de 24h.
+        distance_20d_high = max(0.0, (cd["high"] - price) / price * 100.0) if cd else None
+        distance_24h_high = max(0.0, (float(item["high24h"]) - price) / price * 100.0) if item.get("high24h") and price > 0 else None
+        last_close_15m = float(m15["close"].iloc[-1])
+        price_vs_last_closed_15m_pct = abs(price / last_close_15m - 1.0) * 100.0 if last_close_15m > 0 else None
+        atr15_pct = float(m15["atr_pct"].iloc[-1])
+        max_price_gap_pct = max(15.0, atr15_pct * 5.0)
+        price_data_misaligned = bool(price_vs_last_closed_15m_pct is not None and price_vs_last_closed_15m_pct > max_price_gap_pct)
+        if distance_20d_high is not None and distance_20d_high <= max(2.0, cd["atr"] / price * 150.0):
+            score += 8; evidence.append("Precio próximo al techo de la ventana de compresión diaria")
+        if price_data_misaligned:
+            score -= 20
+            warnings.append(f"Precio actual separado {price_vs_last_closed_15m_pct:.1f}% del último cierre 15m; revisar desfase/dato anómalo")
         if price > c4["high"] * 1.025:
             score -= 12; warnings.append("Precio ya se alejó de la base 4H")
         if item["change24h_pct"] > 25:
@@ -456,7 +466,11 @@ def analyze_long(item):
         if c4["width_pct"] > 30:
             score -= 10; warnings.append("Base 4H demasiado amplia")
         score = max(0, min(100, int(round(score))))
-        if score >= 70 and (distance is None or distance <= 3.5) and item["change24h_pct"] <= 25:
+        if price_data_misaligned:
+            status = "DATOS DESALINEADOS"
+        elif (score >= 70 and hype.get("hype_stage") == "BASE_DEFENDIDA_PREBREAKOUT"
+              and (distance_20d_high is None or distance_20d_high <= 3.5)
+              and item["change24h_pct"] <= 25):
             status = "PREEXPANSION"
         elif item["change24h_pct"] > 25:
             status = "EXTENDIDA"
@@ -504,6 +518,10 @@ def analyze_long(item):
             entry_action, entry_reason = "ESPERAR_VALIDACION_BASE_4H", (
                 "El patrón 15m es favorable, pero falta validar la base/ruptura 4H."
             )
+        if price_data_misaligned:
+            entry_action, entry_reason = "DATOS_DESALINEADOS_NO_ENTRAR", (
+                "El precio actual se aleja demasiado del último cierre 15m; esperar velas nuevas y verificar el contrato."
+            )
         return {
             **item, "technical_score": score, "status": status,
             "entry_action": entry_action, "entry_reason": entry_reason,
@@ -536,12 +554,17 @@ def analyze_long(item):
             "pullback_stage": pullback.get("stage"), "pullback_reason": pullback.get("reason"),
             "pullback_confirmed": pullback.get("confirmed"), "impulse_pct_15m": pullback.get("impulse_pct"),
             "support_distance_pct": ((price - support) / price * 100.0) if support > 0 else None,
-            "distance_to_daily_high_pct": distance,
+            "distance_to_20d_high_pct": distance_20d_high,
+            "distance_to_24h_high_pct": distance_24h_high,
+            "price_vs_last_closed_15m_pct": price_vs_last_closed_15m_pct,
+            "price_data_misaligned": price_data_misaligned,
+            "last_closed_15m": int(m15["time"].iloc[-1]),
+            "last_closed_1h": int(h1["time"].iloc[-1]),
+            "last_closed_4h": int(h4["time"].iloc[-1]),
             "compression_4h_pct": c4["width_pct"], "atr_ratio_4h": c4["atr_ratio"],
             "volume_contraction_4h": c4["vol_ratio"],
             "pressure_proxy_1h": pressure, "macd_daily": md, "macd_weekly": mw,
             "technical_evidence": evidence, "technical_warning": "; ".join(warnings),
-            "last_closed_4h": int(h4["time"].iloc[-1]),
         }
     except Exception as exc:
         logging.warning("Análisis fallido %s: %s", symbol, exc)
@@ -590,7 +613,9 @@ def write_reports(rows, cg_status, started_at):
         "attention_history_6h", "attention_history_24h", "trend_age_hours",
         "coingecko_rank_improvement_6h", "change24h_pct", "change_1h_pct", "change_4h_pct", "ma20_1h", "ma20_slope_1h_pct", "ma20_4h", "ma20_slope_4h_pct", "h1_trend_ok", "h4_structure_ok", "quoteVol24",
         "technical_score", "status", "entry_action", "entry_reason", "price", "hype_stage", "hype_confirmed", "base_high_4h", "base_low_4h", "breakout_volume_ratio_4h", "base_support_tests_4h", "base_hold_bars_4h", "base_hold_days_4h", "base_floor_close_breach_4h", "base_sweep_wick_4h", "breakout_close_location_4h", "breakout_body_ratio_4h", "hype_reason", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "max_entry_extension_pct_15m", "bars_since_impulse_peak_15m", "breakout_volume_ratio_15m", "pullback_reason", "support_4h", "support_tests",
-        "support_distance_pct", "distance_to_daily_high_pct", "technical_warning"
+        "support_distance_pct", "distance_to_20d_high_pct", "distance_to_24h_high_pct",
+        "price_vs_last_closed_15m_pct", "price_data_misaligned", "last_closed_15m",
+        "last_closed_1h", "last_closed_4h", "technical_warning"
     ]
     with (REPORT_DIR / "latest_report.csv").open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
@@ -635,7 +660,10 @@ def write_reports(rows, cg_status, started_at):
             f"- Distancia a MA20 15m: {row.get('distance_to_ma20_pct_15m')}",
             f"- Soporte 4H cercano estimado: {row.get('support_4h', 0):.10g}",
             f"- Distancia al soporte cercano: {row.get('support_distance_pct') if row.get('support_distance_pct') is not None else 'Sin soporte cercano válido'}",
-            f"- Distancia al máximo de base diaria: {row.get('distance_to_daily_high_pct') if row.get('distance_to_daily_high_pct') is not None else 'Sin contexto diario'}",
+            f"- Distancia al máximo de ventana 20D: {row.get('distance_to_20d_high_pct') if row.get('distance_to_20d_high_pct') is not None else 'Sin contexto diario'}",
+            f"- Distancia al máximo 24h: {row.get('distance_to_24h_high_pct') if row.get('distance_to_24h_high_pct') is not None else 'Sin dato 24h'}",
+            f"- Desfase precio/último cierre 15m: {row.get('price_vs_last_closed_15m_pct')}% | datos desalineados: {row.get('price_data_misaligned')}",
+            f"- Últimas velas cerradas UTC (15m/1h/4h): {row.get('last_closed_15m')} / {row.get('last_closed_1h')} / {row.get('last_closed_4h')}",
             f"- Evidencia: {', '.join(row.get('technical_evidence', [])) or 'Sin evidencia técnica destacable'}",
             f"- Advertencias: {row.get('technical_warning') or 'Ninguna detectada por reglas básicas'}",
             "",
