@@ -104,7 +104,7 @@ def pivots(candles, left=2, right=2):
 def cluster_levels(points, tolerance_pct=0.0035):
     groups = []
     for point in sorted(points, key=lambda x: x["price"]):
-        target = next((g for g in groups if abs(point["price"] - g["price"]) / max(g["price"], 1e-12) <= tolerance_pct), None)
+        target = next((g for g in groups if abs(point["price"] - statistics.mean(g["prices"])) / max(statistics.mean(g["prices"]), 1e-12) <= tolerance_pct), None)
         if target is None:
             groups.append({"prices": [point["price"]], "touches": 1, "last_time": point["time"]})
         else:
