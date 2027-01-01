@@ -36,3 +36,14 @@ GitHub Actions publica esos archivos como artefacto con retención de 90 días. 
 ## Limitaciones y validación
 Para habilitar el ranking externo de CoinGecko, añadir el secreto opcional `COINGECKO_DEMO_API_KEY` en Settings → Secrets and variables → Actions del repositorio. No se debe pegar la clave en el código ni en el chat. Sin esa clave, el endpoint puede limitar o rechazar la consulta y el informe lo indicará; el radar seguirá con el ranking de actividad/momentum de Bitunix.\n\nEl endpoint trending de CoinGecko mide búsquedas/interés en su plataforma, no todo el interés social de internet. La actividad Bitunix no equivale a popularidad social. Los símbolos pueden colisionar entre proyectos; el informe conserva nombre/ID de CoinGecko cuando existe, pero el emparejamiento final exige contrato USDT en Bitunix.
 La puntuación técnica es una hipótesis de ranking, no una estrategia validada. Los ensayos anteriores no demostraron una ventaja rentable para filtros rígidos de volumen/presión; por eso esas variables aportan contexto y no se tratan como confirmación institucional. Se requiere seguimiento prospectivo de MFE/MAE, rupturas fallidas, costes, spread y slippage antes de confiar en el ranking.
+
+
+## Nueva clasificación de entradas tempranas (MA5/MA10/MA20)
+El análisis incorpora velas cerradas de 15 minutos y calcula SMA MA5, MA10 y MA20, siguiendo la referencia visual del gráfico Bitunix (amarilla, verde y azul). El clasificador añade una etapa independiente:
+- `DESPERTANDO`: ruptura reciente de rango con MA20 ascendente y medias alineadas; se evita perseguir extensión.
+- `PRIMER_RETROCESO`: primer impulso seguido de corrección hacia MA20; distingue toque/ruptura de la media y recuperación confirmada.
+- `CONTINUACION`: estructura alcista alineada; busca retrocesos, no compras extendidas.
+- `RIESGO_CAMBIO_TENDENCIA`: precio claramente bajo MA20 con pendiente no alcista.
+- `OBSERVAR` o `DATOS_INSUFICIENTES`: no existe evidencia suficiente para clasificar una entrada.
+
+La etapa se informa junto al valor de las tres medias, distancia porcentual a MA20, pendiente de MA20, magnitud del impulso y confirmación de recuperación. Es un filtro de selección para revisión humana, no una señal automática de compra ni una garantía de continuación. La MA20 no se considera soporte válido por el mero hecho de tocarla: se exige contexto de 1H/4H y confirmación en 15m.
