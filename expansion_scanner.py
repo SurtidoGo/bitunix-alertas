@@ -608,7 +608,7 @@ def write_reports(rows, cg_status, started_at):
             f"- Distancia a MA20 15m: {row.get('distance_to_ma20_pct_15m')}",
             f"- Soporte 4H cercano estimado: {row.get('support_4h', 0):.10g}",
             f"- Distancia al soporte cercano: {row.get('support_distance_pct') if row.get('support_distance_pct') is not None else 'Sin soporte cercano válido'}",
-            f"- Distancia al máximo de base diaria: {f'{row.get(\'distance_to_daily_high_pct\'):.2f}%' if row.get('distance_to_daily_high_pct') is not None else 'Sin contexto diario'}",
+            f"- Distancia al máximo de base diaria: {row.get('distance_to_daily_high_pct') if row.get('distance_to_daily_high_pct') is not None else 'Sin contexto diario'}",
             f"- Evidencia: {', '.join(row.get('technical_evidence', [])) or 'Sin evidencia técnica destacable'}",
             f"- Advertencias: {row.get('technical_warning') or 'Ninguna detectada por reglas básicas'}",
             "",
