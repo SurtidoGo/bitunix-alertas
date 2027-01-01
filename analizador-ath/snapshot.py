@@ -308,6 +308,8 @@ def main():
         for interval in ("15m", "1h", "4h", "1d"):
             result["candles"][interval] = fetch_klines(symbol, interval, history_days[interval])
         structures = {tf: structure(cs) for tf, cs in result["candles"].items()}
+        # Use the live Bitunix last price for entry-distance checks, not a potentially older 15m close.
+        structures["15m"]["last_price"] = float(ticker.get("lastPrice") or result["candles"]["15m"][-1]["close"])
         trends = {tf: trend_state(result["candles"][tf]) for tf in ("15m", "1h", "4h", "1d")}
         vol = volume_diagnostics(result["candles"]["15m"])
         result["market_structure"] = structures
