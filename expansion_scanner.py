@@ -11,6 +11,7 @@ import requests
 import pandas as pd
 import numpy as np
 from pullback_strategy import analyze_15m_pullback
+from hype_strategy import analyze_hype_base
 
 BITUNIX_URL = "https://fapi.bitunix.com"
 COINGECKO_URL = "https://api.coingecko.com/api/v3"
@@ -355,10 +356,21 @@ def analyze_long(item):
                     "technical_evidence": [], "technical_warning": "Historial insuficiente para medir compresión."}
         pressure = pressure_proxy(h1)
         pullback = analyze_15m_pullback(m15, price=float(item["price"]))
+        hype = analyze_hype_base(h4, current_price=float(item["price"]))
         md, mw = macd_context(d1), macd_context(w1)
         price = float(item["price"])
         support, tests = support_tests(h4, price)
         score, evidence, warnings = 0, [], []
+        if hype["hype_stage"] == "RETEST_BASE_DEFENDIDA":
+            score += 18; evidence.append("Ruptura con volumen y retesteo de base defendida durante varias velas 4H")
+        elif hype["hype_stage"] == "BASE_DEFENDIDA_ESPERAR_RECLAIM":
+            score += 10; evidence.append("Base de varios días defendida; esperar recuperación de la ruptura")
+        elif hype["hype_stage"] == "BASE_DEFENDIDA_PREBREAKOUT":
+            score += 9; evidence.append("Base de varios días con mínimos defendidos; vigilar ruptura")
+        elif hype["hype_stage"] == "RUPTURA_ESPERAR_RETEST":
+            score += 5; evidence.append("Ruptura con volumen detectada; no perseguir, esperar retesteo")
+        elif hype["hype_stage"] == "RUPTURA_FALLIDA_BASE_PERDIDA":
+            score -= 20; warnings.append("Ruptura fallida: perdió el mínimo de la base defendida")
         if pullback["stage"] == "DESPERTANDO":
             score += 12; evidence.append("Inicio de impulso alcista detectado en 15m")
         elif pullback["stage"] == "PRIMER_RETROCESO":
@@ -408,7 +420,7 @@ def analyze_long(item):
         if price > c4["high"] * 1.025:
             score -= 12; warnings.append("Precio ya se alejó de la base 4H")
         if item["change24h_pct"] > 25:
-            score -= 10; warnings.append("Subida 24h muy extendida: riesgo de llegar tarde")
+            score -= 15; warnings.append("Subida 24h muy extendida: riesgo de FOMO tardío")
         if item["change24h_pct"] < 0:
             score -= 8; warnings.append("Rendimiento 24h negativo")
         if item["range24h_pct"] > 45:
@@ -427,6 +439,16 @@ def analyze_long(item):
         return {
             **item, "technical_score": score, "status": status,
             "support_4h": support, "support_tests": tests,
+            "hype_stage": hype.get("hype_stage"), "hype_reason": hype.get("hype_reason"),
+            "hype_confirmed": hype.get("hype_confirmed"), "base_high_4h": hype.get("base_high"),
+            "base_low_4h": hype.get("base_low"), "base_width_pct_4h": hype.get("base_width_pct"),
+            "breakout_volume_ratio_4h": hype.get("breakout_volume_ratio"),
+            "base_support_tests_4h": hype.get("base_support_tests"),
+            "base_hold_bars_4h": hype.get("base_hold_bars"),
+            "base_hold_low_4h": hype.get("base_hold_low"),
+            "base_retested_4h": hype.get("base_retested"),
+            "base_reclaimed_4h": hype.get("base_reclaimed"),
+            "distance_to_base_high_pct_4h": hype.get("distance_to_base_high_pct"),
             "ma5_15m": pullback.get("ma5"), "ma10_15m": pullback.get("ma10"),
             "ma20_15m": pullback.get("ma20"), "ma20_slope_pct_15m": pullback.get("ma20_slope_pct"),
             "distance_to_ma20_pct_15m": pullback.get("distance_to_ma20_pct"),
@@ -484,7 +506,7 @@ def write_reports(rows, cg_status, started_at):
     fields = [
         "trending_rank", "symbol", "coin_name", "discovery_type", "trend_source",
         "trending_score", "coingecko_rank", "change24h_pct", "quoteVol24",
-        "technical_score", "status", "price", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "pullback_reason", "support_4h", "support_tests",
+        "technical_score", "status", "price", "hype_stage", "hype_confirmed", "base_high_4h", "base_low_4h", "breakout_volume_ratio_4h", "base_support_tests_4h", "base_hold_bars_4h", "hype_reason", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "pullback_reason", "support_4h", "support_tests",
         "support_distance_pct", "distance_to_daily_high_pct", "technical_warning"
     ]
     with (REPORT_DIR / "latest_report.csv").open("w", newline="", encoding="utf-8-sig") as f:
@@ -520,6 +542,8 @@ def write_reports(rows, cg_status, started_at):
             f"- Score trending: {row['trending_score']:.1f}/100",
             f"- Score técnico LONG: {row.get('technical_score', 0)}/100",
             f"- Precio: {row['price']:.10g}",
+            f"- Patrón hype/base 4H: {row.get('hype_stage', 'SIN DATOS')} — {row.get('hype_reason', '')}",
+            f"- Base 4H: techo {row.get('base_high_4h')} / suelo {row.get('base_low_4h')} | defensa {row.get('base_support_tests_4h')} pruebas | volumen ruptura {row.get('breakout_volume_ratio_4h')}",
             f"- Etapa de entrada 15m: {row.get('pullback_stage', 'SIN DATOS')} — {row.get('pullback_reason', '')}",
             f"- MA5/MA10/MA20 15m: {row.get('ma5_15m')} / {row.get('ma10_15m')} / {row.get('ma20_15m')}",
             f"- Distancia a MA20 15m: {row.get('distance_to_ma20_pct_15m')}",
