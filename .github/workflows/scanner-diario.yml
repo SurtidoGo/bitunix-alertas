@@ -33,7 +33,7 @@ jobs:
       - name: Identificar versión de Diario
         run: |
           echo "Commit Diario $(git rev-parse HEAD)"
-          echo "Radar TOP20 Trending 24h LONG only"
+          echo "Radar TOP20 Trending 24h LONG only | early hype 4H + defended base + MA20 pullback"
       - name: Configurar Python
         uses: actions/setup-python@v5
         with:
