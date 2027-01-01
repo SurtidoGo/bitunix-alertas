@@ -224,6 +224,12 @@ def candles(symbol, interval, limit=200):
     params = {"symbol": symbol, "interval": interval, "endTime": end_time,
               "limit": min(int(limit), 200), "type": "LAST_PRICE"}
     data = bitunix_get("/api/v1/futures/market/kline", params=params)
+    if not isinstance(data, list) or len(data) < minimum_raw:
+        # Fallback documentado por Bitunix: sin endTime devuelve las últimas velas cerradas.
+        fallback_params = {k: v for k, v in params.items() if k != "endTime"}
+        fallback = bitunix_get("/api/v1/futures/market/kline", params=fallback_params)
+        if isinstance(fallback, list) and len(fallback) > (len(data) if isinstance(data, list) else 0):
+            data = fallback
     if not isinstance(data, list):
         logging.warning("Kline %s %s: respuesta vacía o formato inesperado (%s)", symbol, interval, type(data).__name__)
         return None
@@ -322,19 +328,25 @@ def support_tests(frame, current_price=None, window=40):
     tolerance = max(atr * 0.35, price * 0.0015)
     lows = base["low"].to_numpy(dtype=float)
     closes = base["close"].to_numpy(dtype=float)
-    clusters = []
-    # Only count nearby support zones below current price; distant historical lows
-    # must not be presented as actionable support for a much higher current price.
-    for candidate in lows:
-        if candidate >= price or candidate < price * 0.80:
-            continue
-        hits = [i for i, low in enumerate(lows)
-                if abs(low - candidate) <= tolerance and closes[i] > candidate + tolerance * 0.1]
-        if hits:
-            clusters.append((len(hits), -abs(price - float(candidate)), float(candidate)))
-    if not clusters:
+    pivots = []
+    # Count distinct local swing lows, not every candle sitting on the same level.
+    for i in range(1, len(lows)-1):
+        local = ((lows[i] <= lows[i-1] and lows[i] < lows[i+1])
+                 or (lows[i] < lows[i-1] and lows[i] <= lows[i+1]))
+        if local and lows[i] < price and lows[i] >= price * 0.80:
+            if closes[i] > lows[i] + tolerance * 0.1 and (not pivots or i-pivots[-1] >= 3):
+                pivots.append(i)
+    if not pivots:
         return 0.0, 0
-    best = max(clusters)
+    groups = []
+    for i in pivots:
+        candidate = float(lows[i])
+        hits = [j for j in pivots if abs(float(lows[j])-candidate) <= tolerance]
+        if hits:
+            groups.append((len(hits), -abs(price-candidate), candidate))
+    if not groups:
+        return 0.0, 0
+    best = max(groups)
     return best[2], int(best[0])
 
 
@@ -503,7 +515,8 @@ def analyze_long(item):
             "h1_trend_ok": bool(h1_trend_ok), "h4_structure_ok": bool(h4_structure_ok),
             "support_4h": support, "support_tests": tests,
             "hype_stage": hype.get("hype_stage"), "hype_reason": hype.get("hype_reason"),
-            "base_hold_days_4h": hype.get("base_hold_days"), "breakout_close_location_4h": hype.get("breakout_close_location"),
+            "base_hold_days_4h": hype.get("base_hold_days"), "base_floor_close_breach_4h": hype.get("base_floor_close_breach"),
+            "base_sweep_wick_4h": hype.get("base_sweep_wick"), "breakout_close_location_4h": hype.get("breakout_close_location"),
             "breakout_body_ratio_4h": hype.get("breakout_body_ratio"),
             "hype_confirmed": hype.get("hype_confirmed"), "base_high_4h": hype.get("base_high"),
             "base_low_4h": hype.get("base_low"), "base_width_pct_4h": hype.get("base_width_pct"),
@@ -576,7 +589,7 @@ def write_reports(rows, cg_status, started_at):
         "trending_score", "coingecko_rank", "attention_momentum_stage",
         "attention_history_6h", "attention_history_24h", "trend_age_hours",
         "coingecko_rank_improvement_6h", "change24h_pct", "change_1h_pct", "change_4h_pct", "ma20_1h", "ma20_slope_1h_pct", "ma20_4h", "ma20_slope_4h_pct", "h1_trend_ok", "h4_structure_ok", "quoteVol24",
-        "technical_score", "status", "entry_action", "entry_reason", "price", "hype_stage", "hype_confirmed", "base_high_4h", "base_low_4h", "breakout_volume_ratio_4h", "base_support_tests_4h", "base_hold_bars_4h", "base_hold_days_4h", "breakout_close_location_4h", "breakout_body_ratio_4h", "hype_reason", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "max_entry_extension_pct_15m", "bars_since_impulse_peak_15m", "breakout_volume_ratio_15m", "pullback_reason", "support_4h", "support_tests",
+        "technical_score", "status", "entry_action", "entry_reason", "price", "hype_stage", "hype_confirmed", "base_high_4h", "base_low_4h", "breakout_volume_ratio_4h", "base_support_tests_4h", "base_hold_bars_4h", "base_hold_days_4h", "base_floor_close_breach_4h", "base_sweep_wick_4h", "breakout_close_location_4h", "breakout_body_ratio_4h", "hype_reason", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "max_entry_extension_pct_15m", "bars_since_impulse_peak_15m", "breakout_volume_ratio_15m", "pullback_reason", "support_4h", "support_tests",
         "support_distance_pct", "distance_to_daily_high_pct", "technical_warning"
     ]
     with (REPORT_DIR / "latest_report.csv").open("w", newline="", encoding="utf-8-sig") as f:
