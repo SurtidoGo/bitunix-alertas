@@ -93,7 +93,7 @@ class TrendingRadarTests(unittest.TestCase):
         ]
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as f:
             for row in history:
-                f.write(json.dumps(row) + "\\n")
+                f.write(json.dumps(row) + "\n")
             path = f.name
         rows = [{"symbol": "AAAUSDT", "discovery_type": "EXTERNAL_TRENDING",
                  "coingecko_rank": 2}]
