@@ -1,0 +1,36 @@
+name: Analizador ATH - snapshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbol:
+        description: "Símbolo del contrato, por ejemplo MAGMAUSDT"
+        required: true
+        default: "MAGMAUSDT"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout módulo ATH
+        uses: actions/checkout@v4
+        with:
+          ref: analizador-ath
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Descargar datos públicos
+        run: |
+          python analizador-ath/snapshot.py --symbol "${{ inputs.symbol }}" --out ath_snapshot.json
+      - name: Publicar snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: ath-snapshot-${{ inputs.symbol }}-${{ github.run_id }}
+          path: ath_snapshot.json
+          retention-days: 30
