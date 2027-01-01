@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      SYMBOL: \${{ inputs.symbol }}
-      DAYS: \${{ inputs.days }}
+      SYMBOL: ${{ inputs.symbol }}
+      DAYS: ${{ inputs.days }}
     steps:
       - name: Checkout módulo independiente
         uses: actions/checkout@v4
@@ -49,7 +49,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ath-analysis-\${{ inputs.symbol }}-\${{ github.run_id }}
+          name: ath-analysis-${{ inputs.symbol }}-${{ github.run_id }}
           path: ath_analysis.json
           if-no-files-found: warn
           retention-days: 30
