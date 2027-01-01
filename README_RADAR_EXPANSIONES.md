@@ -21,7 +21,7 @@ El score trending combina atención externa (60%) y actividad/momentum Bitunix (
 - Confirmación 1H: proxy de presión basado en OHLCV, claramente identificado como estimación y no como Delta/CVD real.
 - Se penalizan subidas 24h demasiado extendidas, rango extremo y precio alejado de la base.
 - Se muestran dos puntuaciones distintas: `trending_score` (descubrimiento) y `technical_score` (calidad técnica heurística). Ninguna es probabilidad de ganar.
-- Estados: PREEXPANSION, VIGILAR, EXTENDIDA, OBSERVACION y DATOS INSUFICIENTES.
+- Estados: PREEXPANSION, VIGILAR, EXTENDIDA, OBSERVACION, DATOS INSUFICIENTES y DATOS DESALINEADOS.
 
 ## Informes y persistencia
 Cada ejecución crea:
@@ -95,6 +95,9 @@ El informe conserva `technical_score` como ranking heurístico, pero añade `ent
 
 ### 5. Calidad de datos
 - La entrada se apoya en velas cerradas 15m, 1h y 4h. El contexto diario/semanal es complementario; si no hay suficiente historial, el informe lo marca y no inventa MACD ni máximos diarios.
+- Se compara el ticker en vivo con el último cierre 15m. Si la separación supera el umbral adaptativo (máximo entre 15% y cinco ATR 15m), el candidato queda `DATOS DESALINEADOS` y no se presenta como entrada. Es una alarma para revisar vela/contrato, no una señal de venta.
+- El informe separa distancia al máximo de la ventana de compresión de 20 días y distancia al máximo 24h; no deben confundirse.
+- `PREEXPANSION` se reserva para bases defendidas antes de ruptura, no para cualquier score técnico alto.
 - La consulta de Klines usa `endTime` alineado a la apertura del intervalo, conforme a la documentación pública de Bitunix.
 - Si faltan velas del núcleo intradía, el activo queda `DATOS_INSUFICIENTES`; no se sustituye una vela ausente por una estimación.
 
