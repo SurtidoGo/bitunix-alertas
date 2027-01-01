@@ -343,17 +343,20 @@ def analyze_long(item):
     try:
         frames = {tf: candles(symbol, tf, 200) for tf in ("15m", "1h", "4h", "1d", "1w")}
         m15, h1, h4, d1, w1 = frames["15m"], frames["1h"], frames["4h"], frames["1d"], frames["1w"]
-        missing = [tf for tf in ("15m", "1h", "4h", "1d") if frames[tf] is None]
+        # 15m/1h/4h forman el núcleo de entrada. 1D/1W enriquecen contexto,
+        # pero no bloquean automáticamente proyectos con historial más corto.
+        missing = [tf for tf in ("15m", "1h", "4h") if frames[tf] is None]
         if missing:
             return {**item, "technical_score": 0, "status": "DATOS INSUFICIENTES",
-                    "technical_evidence": [],
+                    "entry_action": "DATOS_INSUFICIENTES", "technical_evidence": [],
                     "technical_warning": "Faltan velas cerradas en: " + ", ".join(missing)}
         c1 = compression_metrics(h1, 36)
         c4 = compression_metrics(h4, 24)
-        cd = compression_metrics(d1, 20)
-        if not c1 or not c4 or not cd:
+        cd = compression_metrics(d1, 20) if d1 is not None else None
+        if not c1 or not c4:
             return {**item, "technical_score": 0, "status": "DATOS INSUFICIENTES",
-                    "technical_evidence": [], "technical_warning": "Historial insuficiente para medir compresión."}
+                    "entry_action": "DATOS_INSUFICIENTES", "technical_evidence": [],
+                    "technical_warning": "Historial intradía insuficiente para medir estructura 1H/4H."}
         pressure = pressure_proxy(h1)
         pullback = analyze_15m_pullback(m15, price=float(item["price"]))
         hype = analyze_hype_base(h4, current_price=float(item["price"]))
@@ -386,10 +389,13 @@ def analyze_long(item):
             score += 8; evidence.append("ATR 4H moderándose")
         if c1["atr_ratio"] < 0.82:
             score += 8; evidence.append("Compresión 1H")
-        if cd["atr_ratio"] < 0.85:
-            score += 10; evidence.append("Volatilidad diaria contraída")
-        if cd["width_pct"] < 25:
-            score += 6; evidence.append("Rango diario contenido")
+        if cd:
+            if cd["atr_ratio"] < 0.85:
+                score += 10; evidence.append("Volatilidad diaria contraída")
+            if cd["width_pct"] < 25:
+                score += 6; evidence.append("Rango diario contenido")
+        else:
+            warnings.append("Sin histórico diario suficiente; contexto 1D limitado")
         if c4["width_pct"] < 12:
             score += 8; evidence.append("Rango 4H estrecho")
         elif c4["width_pct"] < 20:
@@ -414,8 +420,8 @@ def analyze_long(item):
             score += 6; evidence.append("MACD semanal mejorando")
         if mw["available"] and mw["bias"] == "ALCISTA":
             score += 4
-        distance = max(0.0, (cd["high"] - price) / price * 100.0)
-        if distance <= max(2.0, cd["atr"] / price * 150.0):
+        distance = max(0.0, (cd["high"] - price) / price * 100.0) if cd else None
+        if distance is not None and distance <= max(2.0, cd["atr"] / price * 150.0):
             score += 8; evidence.append("Precio próximo al techo de la base")
         if price > c4["high"] * 1.025:
             score -= 12; warnings.append("Precio ya se alejó de la base 4H")
@@ -428,7 +434,7 @@ def analyze_long(item):
         if c4["width_pct"] > 30:
             score -= 10; warnings.append("Base 4H demasiado amplia")
         score = max(0, min(100, int(round(score))))
-        if score >= 70 and distance <= 3.5 and item["change24h_pct"] <= 25:
+        if score >= 70 and (distance is None or distance <= 3.5) and item["change24h_pct"] <= 25:
             status = "PREEXPANSION"
         elif item["change24h_pct"] > 25:
             status = "EXTENDIDA"
