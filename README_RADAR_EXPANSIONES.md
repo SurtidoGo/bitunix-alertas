@@ -47,3 +47,16 @@ El análisis incorpora velas cerradas de 15 minutos y calcula SMA MA5, MA10 y MA
 - `OBSERVAR` o `DATOS_INSUFICIENTES`: no existe evidencia suficiente para clasificar una entrada.
 
 La etapa se informa junto al valor de las tres medias, distancia porcentual a MA20, pendiente de MA20, magnitud del impulso y confirmación de recuperación. Es un filtro de selección para revisión humana, no una señal automática de compra ni una garantía de continuación. La MA20 no se considera soporte válido por el mero hecho de tocarla: se exige contexto de 1H/4H y confirmación en 15m.
+
+
+## Hype temprano, ruptura y base defendida (nueva hipótesis)
+El módulo `hype_strategy.py` analiza velas 4H cerradas para buscar:
+- Base previa estrecha de varios días.
+- Ruptura por encima del techo de la base con volumen de la vela al menos 2 veces la mediana de la base.
+- Evolución posterior: retesteo de la zona rota, defensa del mínimo de la base y recuperación del techo.
+- Ruptura fallida con pérdida del mínimo de la base, que se descarta.
+- Base pre-ruptura con varios rechazos del mínimo, que solo queda en vigilancia hasta que aparezca una ruptura válida.
+
+Estados: `BASE_DEFENDIDA_PREBREAKOUT`, `RUPTURA_ESPERAR_RETEST`, `BASE_DEFENDIDA_ESPERAR_RECLAIM`, `RETEST_BASE_DEFENDIDA`, `RUPTURA_FALLIDA_BASE_PERDIDA`, `SIN_BASE_CLARA`.
+
+La regla de volumen es una condición exploratoria, no prueba de compras netas ni de actividad institucional. El volumen OHLCV suma compras y ventas. La hipótesis debe validarse con resultados prospectivos y métricas MFE/MAE, comisiones, spread y slippage. No se recomienda perseguir velas verticales ni comprar solo por trending.
