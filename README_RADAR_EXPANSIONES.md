@@ -75,7 +75,7 @@ Esta lógica se incorporó como una hipótesis operativa para priorizar el inici
 ### 2. Base defendida y ruptura inicial (4H)
 - Se analiza una base de 18 velas 4H (72 horas), con rango acotado.
 - La ruptura exige cierre por encima del techo de base, vela alcista con cierre en la parte superior del rango, cuerpo significativo y `quoteVol` al menos 1.8 veces la mediana de la base.
-- Tras la ruptura se observa el retroceso: el precio debe volver a comprobar la zona, pero no perder el mínimo de la base más allá de una tolerancia acotada.
+- Tras la ruptura se observa el retroceso: el precio debe volver a comprobar la zona, pero no perder el mínimo de la base mediante un cierre 4H claramente inferior. Una mecha aislada bajo el nivel que recupera antes del cierre se etiqueta como posible barrida, no como invalidación automática.
 - Para llamar a la defensa confirmada deben haber transcurrido al menos 12 velas 4H (dos días). Si el suelo aguanta pero el techo aún no se recupera, el estado es `BASE_DEFENDIDA_ESPERAR_RECLAIM`; no es una entrada.
 - Una pérdida clara del mínimo invalida el patrón (`RUPTURA_FALLIDA_BASE_PERDIDA`).
 - Una base previa sin ruptura queda en vigilancia (`BASE_DEFENDIDA_PREBREAKOUT`); el bot no anticipa una compra antes del cierre de ruptura.
