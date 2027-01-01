@@ -6,6 +6,8 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
+from risk_management import build_risk_plan
+
 from expansion_scanner import (
     add_indicators, compression_metrics, macd_context, pressure_proxy,
     support_tests, select_trending_top20, analyze_long, enrich_trending_history
@@ -173,6 +175,38 @@ class TrendingRadarTests(unittest.TestCase):
         self.assertIn("distance_to_20d_high_pct", result)
         self.assertIn("distance_to_24h_high_pct", result)
         self.assertNotIn("distance_to_daily_high_pct", result)
+
+    def test_risk_plan_respects_10_usdt_and_uses_structural_stop(self):
+        plan = build_risk_plan(
+            entry_price=10.0, support_4h=9.5, base_low_4h=9.2,
+            atr_4h=0.2, technical_score=72, hype_confirmed=True,
+            pullback_confirmed=True, h1_trend_ok=True, h4_structure_ok=True,
+        )
+        self.assertEqual(plan["risk_plan_status"], "CALCULADO_REFERENCIAL")
+        self.assertEqual(plan["risk_budget_usdt"], 10.0)
+        self.assertLess(plan["structural_stop"], 9.5)
+        self.assertAlmostEqual(
+            plan["position_quantity"] * (10.0 - plan["structural_stop"]),
+            10.0, places=6
+        )
+        self.assertEqual(plan["risk_leverage"], 2)
+
+    def test_three_x_only_for_very_clear_setup(self):
+        plan = build_risk_plan(
+            entry_price=10.0, support_4h=9.5, base_low_4h=9.2,
+            atr_4h=0.2, technical_score=82, hype_confirmed=True,
+            pullback_confirmed=True, h1_trend_ok=True, h4_structure_ok=True,
+        )
+        self.assertEqual(plan["risk_leverage"], 3)
+
+    def test_no_structural_support_means_no_stop_or_position(self):
+        plan = build_risk_plan(
+            entry_price=10.0, support_4h=10.1, base_low_4h=None,
+            atr_4h=0.2, technical_score=90, hype_confirmed=True,
+            pullback_confirmed=True, h1_trend_ok=True, h4_structure_ok=True,
+        )
+        self.assertEqual(plan["risk_plan_status"], "SIN_STOP_ESTRUCTURAL")
+        self.assertIsNone(plan["position_notional_usdt"])
 
 
 if __name__ == "__main__":
