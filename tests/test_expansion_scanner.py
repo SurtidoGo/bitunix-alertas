@@ -141,6 +141,39 @@ class TrendingRadarTests(unittest.TestCase):
         self.assertIn("technical_score", result)
         self.assertNotIn("SHORT", str(result))
 
+    def test_large_gap_between_ticker_and_last_closed_15m_blocks_entry(self):
+        item = {
+            "symbol": "TESTUSDT", "base": "TEST", "price": 2.0,
+            "open24h": 1.0, "high24h": 2.1, "low24h": 0.9,
+            "change24h_pct": 100.0, "range24h_pct": 60.0,
+            "quoteVol24": 500000, "trending_score": 90,
+            "trending_rank": 1, "discovery_type": "EXTERNAL_TRENDING",
+            "trend_source": "test", "attention_score": 90,
+        }
+        frame = make_frame(tight=True)
+        with patch("expansion_scanner.candles", side_effect=[frame, frame, frame, frame, frame]):
+            result = analyze_long(item)
+        self.assertTrue(result["price_data_misaligned"])
+        self.assertEqual(result["status"], "DATOS DESALINEADOS")
+        self.assertEqual(result["entry_action"], "DATOS_DESALINEADOS_NO_ENTRAR")
+        self.assertGreater(result["price_vs_last_closed_15m_pct"], 15)
+
+    def test_daily_window_high_and_24h_high_are_reported_separately(self):
+        item = {
+            "symbol": "TESTUSDT", "base": "TEST", "price": 1.0,
+            "open24h": 0.98, "high24h": 1.05, "low24h": 0.95,
+            "change24h_pct": 2.0, "range24h_pct": 10.0,
+            "quoteVol24": 500000, "trending_score": 75,
+            "trending_rank": 1, "discovery_type": "EXTERNAL_TRENDING",
+            "trend_source": "test", "attention_score": 90,
+        }
+        frame = make_frame(tight=True)
+        with patch("expansion_scanner.candles", side_effect=[frame, frame, frame, frame, frame]):
+            result = analyze_long(item)
+        self.assertIn("distance_to_20d_high_pct", result)
+        self.assertIn("distance_to_24h_high_pct", result)
+        self.assertNotIn("distance_to_daily_high_pct", result)
+
 
 if __name__ == "__main__":
     unittest.main()
