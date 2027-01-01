@@ -531,6 +531,7 @@ def analyze_long(item):
             hype_confirmed=hype.get("hype_confirmed", False),
             pullback_confirmed=pullback.get("confirmed", False),
             h1_trend_ok=h1_trend_ok, h4_structure_ok=h4_structure_ok,
+            entry_reviewable=(entry_action == "CANDIDATA_ENTRADA_REVISION"),
             max_risk_usdt=10.0,
         )
         return {
