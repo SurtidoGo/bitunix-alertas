@@ -559,8 +559,10 @@ def write_reports(rows, cg_status, started_at):
     )
     fields = [
         "trending_rank", "symbol", "coin_name", "discovery_type", "trend_source",
-        "trending_score", "coingecko_rank", "change24h_pct", "quoteVol24",
-        "technical_score", "status", "price", "hype_stage", "hype_confirmed", "base_high_4h", "base_low_4h", "breakout_volume_ratio_4h", "base_support_tests_4h", "base_hold_bars_4h", "hype_reason", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "pullback_reason", "support_4h", "support_tests",
+        "trending_score", "coingecko_rank", "attention_momentum_stage",
+        "attention_history_6h", "attention_history_24h", "trend_age_hours",
+        "coingecko_rank_improvement_6h", "change24h_pct", "change_1h_pct", "change_4h_pct", "quoteVol24",
+        "technical_score", "status", "entry_action", "entry_reason", "price", "hype_stage", "hype_confirmed", "base_high_4h", "base_low_4h", "breakout_volume_ratio_4h", "base_support_tests_4h", "base_hold_bars_4h", "hype_reason", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "pullback_reason", "support_4h", "support_tests",
         "support_distance_pct", "distance_to_daily_high_pct", "technical_warning"
     ]
     with (REPORT_DIR / "latest_report.csv").open("w", newline="", encoding="utf-8-sig") as f:
@@ -596,6 +598,9 @@ def write_reports(rows, cg_status, started_at):
             f"- Score trending: {row['trending_score']:.1f}/100",
             f"- Score técnico LONG: {row.get('technical_score', 0)}/100",
             f"- Precio: {row['price']:.10g}",
+            f"- Atención trending: {row.get('attention_momentum_stage')} | apariciones 6h/24h: {row.get('attention_history_6h')}/{row.get('attention_history_24h')} | edad: {row.get('trend_age_hours')} h | mejora ranking: {row.get('coingecko_rank_improvement_6h')}",
+            f"- Decisión de entrada: {row.get('entry_action')} — {row.get('entry_reason')}",
+            f"- Momentum precio 1h/4h: {row.get('change_1h_pct')}% / {row.get('change_4h_pct')}%",
             f"- Patrón hype/base 4H: {row.get('hype_stage', 'SIN DATOS')} — {row.get('hype_reason', '')}",
             f"- Base 4H: techo {row.get('base_high_4h')} / suelo {row.get('base_low_4h')} | defensa {row.get('base_support_tests_4h')} pruebas | volumen ruptura {row.get('breakout_volume_ratio_4h')}",
             f"- Etapa de entrada 15m: {row.get('pullback_stage', 'SIN DATOS')} — {row.get('pullback_reason', '')}",
@@ -636,6 +641,63 @@ def append_history(rows):
         f.write("\n".join(kept) + ("\n" if kept else ""))
 
 
+def enrich_trending_history(rows, history_file=HISTORY_FILE, now=None):
+    """Mide persistencia y mejora de ranking externo a partir de snapshots previos."""
+    now = now or datetime.now(timezone.utc)
+    previous = []
+    if os.path.exists(history_file):
+        with open(history_file, "r", encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    obj = json.loads(line)
+                    stamp = datetime.fromisoformat(str(obj["created"]).replace("Z", "+00:00"))
+                    if (now - stamp).total_seconds() <= 24 * 3600:
+                        previous.append((stamp, obj))
+                except Exception:
+                    continue
+    for row in rows:
+        if row.get("discovery_type") != "EXTERNAL_TRENDING":
+            row.update({
+                "attention_history_6h": 0, "attention_history_24h": 0,
+                "trend_age_hours": None, "coingecko_rank_improvement_6h": None,
+                "attention_momentum_stage": "BITUNIX_TRENDING_FALLBACK",
+            })
+            continue
+        old = [(stamp, obj) for stamp, obj in previous
+               if obj.get("symbol") == row.get("symbol")
+               and obj.get("discovery_type") == "EXTERNAL_TRENDING"]
+        recent6 = [(stamp, obj) for stamp, obj in old
+                   if (now - stamp).total_seconds() <= 6 * 3600]
+        current_rank = int(row.get("coingecko_rank") or 99)
+        ranked = sorted(
+            [(stamp, int(obj.get("coingecko_rank") or 99)) for stamp, obj in recent6],
+            key=lambda item: item[0]
+        )
+        first_rank = ranked[0][1] if ranked else current_rank
+        improvement = first_rank - current_rank
+        first_seen = min([stamp for stamp, _ in old], default=now)
+        age_hours = max(0.0, (now - first_seen).total_seconds() / 3600.0)
+        hits6, hits24 = len(recent6) + 1, len(old) + 1
+        if hits6 >= 3 and improvement >= 2:
+            stage = "TRENDING_ACELERANDO"
+        elif hits6 >= 3 and age_hours <= 6:
+            stage = "TRENDING_EMERGENTE_CONFIRMADO"
+        elif age_hours <= 2:
+            stage = "NUEVO_TRENDING_SIN_CONFIRMAR"
+        elif hits6 >= 12:
+            stage = "TRENDING_SOSTENIDO"
+        else:
+            stage = "TRENDING_INTERMITENTE"
+        row.update({
+            "attention_history_6h": hits6,
+            "attention_history_24h": hits24,
+            "trend_age_hours": round(age_hours, 2),
+            "coingecko_rank_improvement_6h": improvement,
+            "attention_momentum_stage": stage,
+        })
+    return rows
+
+
 def main():
     started = datetime.now(timezone.utc).isoformat()
     logging.info("Iniciando TOP 20 TRENDING 24H — LONG ONLY")
@@ -644,6 +706,7 @@ def main():
     universe = market_universe()
     logging.info("Contratos cripto USDT elegibles: %d", len(universe))
     top20 = select_trending_top20(universe, cg_rows, cg_status)
+    top20 = enrich_trending_history(top20)
     logging.info("Top trending emparejado con Bitunix: %d", len(top20))
 
     analyzed = []
