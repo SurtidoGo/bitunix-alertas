@@ -1,18 +1,33 @@
-# Analizador ATH / Trending
+# Analizador ATH / Trending — v2
 
-Módulo independiente para investigar una moneda concreta que esté ganando tendencia o explorando máximos históricos. No modifica Diario, V7 ni sus workflows.
+Analizador independiente para estudiar una moneda concreta detectada como trending o rompiendo máximos. No modifica V7 ni el escáner Diario y no ejecuta operaciones.
 
-## Uso
-El workflow manual `Analizador ATH - snapshot` recibe un símbolo (por ejemplo `MAGMAUSDT`) y genera un artefacto JSON con:
-- ficha CoinGecko encontrada por búsqueda de símbolo;
-- ticker, mark price, funding y velas OHLCV de Binance USD-M futures (si el contrato existe);
-- ventanas 15m, 1h y 4h;
-- máximos y mínimos de las velas descargadas, variación y volumen.
+## Ejecución
+GitHub Actions → Analizador ATH - estructura y plan → Run workflow.
+- symbol: contrato perpetuo de Bitunix, por ejemplo MAGMAUSDT.
+- days: 7 recomendado; acepta entre 2 y 30 días.
 
-El snapshot es evidencia de mercado, no una recomendación automática ni una señal de entrada. La investigación de proyecto, tokenomics, noticias, redes y escenarios se completa con fuentes públicas actuales y análisis humano; no se inventan objetivos ni probabilidades.
+## Datos y análisis
+La fuente principal de mercado es la API pública de futuros de Bitunix (fapi.bitunix.com), sin API keys:
+- Velas cerradas 15m, 1h, 4h y 1D.
+- Paginación histórica de velas 15m para cubrir la ventana pedida (mínimo 48 horas).
+- Precio/ticker del mismo contrato en Bitunix.
+- Pivotes y zonas agrupadas de soporte/resistencia.
+- Pools aproximados de máximos/mínimos iguales (liquidez).
+- Order blocks heurísticos: última vela contraria antes de un desplazamiento amplio.
+- SMA20/SMA50 y alineación multitemporal.
+- Comparación del volumen cotizado del impulso y del retroceso en 15m.
+- Escenario de entrada LONG condicional, referencia de stop, resistencias objetivo e invalidación. Si faltan condiciones, devuelve WAIT / WAIT_PULLBACK; no fuerza una entrada.
 
-## Límites
-- El símbolo puede ser ambiguo: comprobar nombre, contrato y red antes de atribuir noticias o tokenomics.
-- Binance futures no equivale a Bitunix. Verificar el precio/contrato en el exchange donde se ejecutará.
-- ATH histórico global debe contrastarse con varias fuentes; máximos de las velas descargadas no son necesariamente el ATH.
-- El módulo no ejecuta operaciones ni solicita claves privadas/API keys.
+## Estados y controles de calidad
+- ANALYSIS_READY: histórico y marcos temporales obligatorios descargados y ventana 15m >= 47 horas.
+- DATA_INSUFFICIENT: símbolo inexistente, API fallida o datos incompletos. El workflow falla para evitar un SUCCESS engañoso, pero intenta publicar el JSON parcial para diagnóstico.
+- Se ejecutan py_compile y pruebas unitarias antes de consultar mercado.
+
+## Límites importantes
+- El análisis técnico es una aproximación; los niveles son zonas, no precios garantizados.
+- Order blocks y liquidez son heurísticas basadas en OHLCV, no lectura de libro ni flujo institucional.
+- Volumen OHLCV no es CVD/Delta.
+- El plan actual está orientado a escenarios LONG; no abre, modifica ni cierra posiciones.
+- La identificación del proyecto, contrato/red, tokenomics, unlocks, noticias y redes sociales requiere investigación pública adicional y debe contrastarse antes de atribuir información a un token cuando el símbolo sea ambiguo.
+- No se calculan probabilidades de éxito ni se promete rentabilidad.
