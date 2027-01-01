@@ -102,3 +102,13 @@ El informe conserva `technical_score` como ranking heurístico, pero añade `ent
 Estudios sobre atención en cripto encuentran relaciones entre atención anormal, actividad y rendimientos, pero también mayor volatilidad; trabajos sobre pump-and-dump documentan el peligro de entrar tarde tras promoción social. La investigación de indicadores técnicos encuentra diferencias por horizonte: los indicadores de precio pueden aportar más en corto plazo y el volumen complementa otras señales. Por eso el radar usa trending para descubrir, precio/estructura para temporizar y volumen solo como confirmación auxiliar. Ninguno de estos estudios valida específicamente los umbrales del bot ni garantiza rentabilidad.
 
 Los umbrales (1.8x volumen, 72h de base, 2 días de defensa, 1.5% de proximidad a MA20) son reglas iniciales explícitas que deben validarse con seguimiento prospectivo y, después, con backtests sin fuga de información, costes, spread y slippage. No son probabilidades de éxito ni reglas probadas para todos los activos.
+
+
+### Referencias consultadas
+- Hoang & Vo (2024), *Google search and cross-section of cryptocurrency returns and trading activities*, Journal of Behavioral and Experimental Finance: https://doi.org/10.1016/j.jbef.2024.100991
+- Maître, Pugachyov & Weigert (2025), *Social media-based attention and the cross-section of cryptocurrency returns*, Journal of Banking & Finance: https://doi.org/10.1016/j.jbankfin.2025.107518
+- Tan & Tao (2023), *Trend-based forecast of cryptocurrency returns*, Economic Modelling: https://doi.org/10.1016/j.econmod.2023.106323
+- Ardia & Bluteau (2024), *Twitter and cryptocurrency pump-and-dumps*, International Review of Financial Analysis: https://doi.org/10.1016/j.irfa.2024.103479
+- Bitunix OpenAPI, *Get Kline* (parámetros `endTime`, `interval`, máximo de 200 velas y tiempos de apertura): https://www.bitunix.com/api-docs/futures/market/get_kline
+
+Estas publicaciones no prueban los umbrales concretos del bot. Se usan para justificar separar atención, señal de precio, volumen, control de falsos breakouts y costes de ejecución.
