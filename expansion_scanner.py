@@ -442,10 +442,55 @@ def analyze_long(item):
             status = "VIGILAR"
         else:
             status = "OBSERVACION"
+
+        # Separar puntuación técnica de una decisión práctica de entrada.
+        entry_action = "VIGILAR"
+        entry_reason = "Esperar una señal más clara en 4H y 15m."
+        hype_stage = hype.get("hype_stage")
+        pullback_stage = pullback.get("stage")
+        ma20_distance = pullback.get("distance_to_ma20_pct")
+        if hype_stage == "RUPTURA_FALLIDA_BASE_PERDIDA":
+            entry_action, entry_reason = "DESCARTAR_BASE_PERDIDA", hype.get("hype_reason", "")
+        elif item["change24h_pct"] > 35 or item["range24h_pct"] > 65:
+            entry_action, entry_reason = "NO_PERSEGUIR_FOMO", "Movimiento demasiado extendido/volátil para una entrada temprana."
+        elif hype_stage == "BASE_DEFENDIDA_PREBREAKOUT":
+            entry_action, entry_reason = "VIGILAR_RUPTURA", hype.get("hype_reason", "")
+        elif hype_stage == "BASE_DEFENDIDA_ESPERAR_RECLAIM":
+            entry_action, entry_reason = "ESPERAR_RECLAIM_BASE", hype.get("hype_reason", "")
+        elif hype_stage in ("RUPTURA_ESPERAR_RETEST", "RUPTURA_EN_OBSERVACION"):
+            entry_action, entry_reason = "ESPERAR_RETEST_4H", hype.get("hype_reason", "")
+        elif hype_stage == "RETEST_BASE_DEFENDIDA":
+            if (hype.get("hype_confirmed") and pullback.get("confirmed")
+                    and pullback_stage in ("PRIMER_RETROCESO", "CONTINUACION")
+                    and ma20_distance is not None and abs(ma20_distance) <= 1.5):
+                entry_action, entry_reason = "CANDIDATA_ENTRADA_REVISION", (
+                    "Retesteo 4H defendido + recuperación 15m cercana a MA20; revisar precio en vivo y stop."
+                )
+            else:
+                entry_action, entry_reason = "ESPERAR_APOYO_MA20", (
+                    "La base ya se defendió; esperar apoyo/recuperación de MA20 en 15m."
+                )
+        elif pullback_stage in ("EXTENDIDA_ESPERAR_MA20", "PRIMER_RETROCESO_EXTENDIDO",
+                                "RUPTURA_EXTENDIDA_ESPERAR_RETEST"):
+            entry_action, entry_reason = "NO_PERSEGUIR_ESPERAR_MA20", pullback.get("reason", "")
+        elif pullback_stage == "RIESGO_CAMBIO_TENDENCIA":
+            entry_action, entry_reason = "DESCARTAR_ESTRUCTURA", pullback.get("reason", "")
+        elif pullback_stage == "PERDIDA_MA20_ESPERAR_RECUPERACION":
+            entry_action, entry_reason = "ESPERAR_RECUPERACION_MA20", pullback.get("reason", "")
+        elif pullback.get("confirmed"):
+            entry_action, entry_reason = "ESPERAR_VALIDACION_BASE_4H", (
+                "El patrón 15m es favorable, pero falta validar la base/ruptura 4H."
+            )
         return {
             **item, "technical_score": score, "status": status,
+            "entry_action": entry_action, "entry_reason": entry_reason,
+            "daily_context_available": bool(cd), "weekly_context_available": bool(mw["available"]),
+            "change_1h_pct": ((float(h1.close.iloc[-1]) / float(h1.close.iloc[-2]) - 1.0) * 100.0) if len(h1) > 1 else None,
+            "change_4h_pct": ((float(h4.close.iloc[-1]) / float(h4.close.iloc[-2]) - 1.0) * 100.0) if len(h4) > 1 else None,
             "support_4h": support, "support_tests": tests,
             "hype_stage": hype.get("hype_stage"), "hype_reason": hype.get("hype_reason"),
+            "base_hold_days_4h": hype.get("base_hold_days"), "breakout_close_location_4h": hype.get("breakout_close_location"),
+            "breakout_body_ratio_4h": hype.get("breakout_body_ratio"),
             "hype_confirmed": hype.get("hype_confirmed"), "base_high_4h": hype.get("base_high"),
             "base_low_4h": hype.get("base_low"), "base_width_pct_4h": hype.get("base_width_pct"),
             "breakout_volume_ratio_4h": hype.get("breakout_volume_ratio"),
@@ -457,6 +502,9 @@ def analyze_long(item):
             "distance_to_base_high_pct_4h": hype.get("distance_to_base_high_pct"),
             "ma5_15m": pullback.get("ma5"), "ma10_15m": pullback.get("ma10"),
             "ma20_15m": pullback.get("ma20"), "ma20_slope_pct_15m": pullback.get("ma20_slope_pct"),
+            "max_entry_extension_pct_15m": pullback.get("max_entry_extension_pct"),
+            "bars_since_impulse_peak_15m": pullback.get("bars_since_impulse_peak"),
+            "breakout_volume_ratio_15m": pullback.get("breakout_volume_ratio_15m"),
             "distance_to_ma20_pct_15m": pullback.get("distance_to_ma20_pct"),
             "pullback_stage": pullback.get("stage"), "pullback_reason": pullback.get("reason"),
             "pullback_confirmed": pullback.get("confirmed"), "impulse_pct_15m": pullback.get("impulse_pct"),
