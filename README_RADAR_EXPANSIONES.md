@@ -60,3 +60,45 @@ El módulo `hype_strategy.py` analiza velas 4H cerradas para buscar:
 Estados: `BASE_DEFENDIDA_PREBREAKOUT`, `RUPTURA_ESPERAR_RETEST`, `BASE_DEFENDIDA_ESPERAR_RECLAIM`, `RETEST_BASE_DEFENDIDA`, `RUPTURA_FALLIDA_BASE_PERDIDA`, `SIN_BASE_CLARA`.
 
 La regla de volumen es una condición exploratoria, no prueba de compras netas ni de actividad institucional. El volumen OHLCV suma compras y ventas. La hipótesis debe validarse con resultados prospectivos y métricas MFE/MAE, comisiones, spread y slippage. No se recomienda perseguir velas verticales ni comprar solo por trending.
+
+
+## Metodología refinada: atención temprana + expansión + retesteo
+Esta lógica se incorporó como una hipótesis operativa para priorizar el inicio del movimiento, no para comprar una moneda solo porque subió en el ranking.
+
+### 1. Edad y persistencia del trending
+- CoinGecko `/search/trending` representa búsquedas recientes dentro de CoinGecko en una ventana de 24 horas; no es una medición completa de X, Reddit o Telegram.
+- El historial prospectivo del radar cuenta apariciones repetidas de cada activo en los snapshots previos de 6h y 24h.
+- Se informa `TRENDING_ACELERANDO`, `TRENDING_EMERGENTE_CONFIRMADO`, `NUEVO_TRENDING_SIN_CONFIRMAR`, `TRENDING_SOSTENIDO` o `TRENDING_INTERMITENTE`.
+- Los respaldos por actividad de Bitunix conservan la etiqueta `BITUNIX_TRENDING_FALLBACK`; nunca se presentan como tendencia social externa.
+- Una aparición nueva aislada no se trata como FOMO confirmado. Se requieren observaciones repetidas para confirmar persistencia.
+
+### 2. Base defendida y ruptura inicial (4H)
+- Se analiza una base de 18 velas 4H (72 horas), con rango acotado.
+- La ruptura exige cierre por encima del techo de base, vela alcista con cierre en la parte superior del rango, cuerpo significativo y `quoteVol` al menos 1.8 veces la mediana de la base.
+- Tras la ruptura se observa el retroceso: el precio debe volver a comprobar la zona, pero no perder el mínimo de la base más allá de una tolerancia acotada.
+- Para llamar a la defensa confirmada deben haber transcurrido al menos 12 velas 4H (dos días). Si el suelo aguanta pero el techo aún no se recupera, el estado es `BASE_DEFENDIDA_ESPERAR_RECLAIM`; no es una entrada.
+- Una pérdida clara del mínimo invalida el patrón (`RUPTURA_FALLIDA_BASE_PERDIDA`).
+- Una base previa sin ruptura queda en vigilancia (`BASE_DEFENDIDA_PREBREAKOUT`); el bot no anticipa una compra antes del cierre de ruptura.
+
+### 3. Entrada fina (15m MA5/MA10/MA20)
+- Calcula SMA MA5, MA10 y MA20, equivalente a las medias configuradas en el gráfico.
+- Busca impulso reciente y retroceso de 0.5–5% hacia MA20, con MA20 ascendente y MA5>MA10>MA20.
+- La recuperación debe verse en velas cerradas. Un toque de MA20 ocurrido varias velas atrás no basta.
+- Se limita la extensión máxima respecto a MA20 usando ATR(15m), con banda entre 1.25% y 3%. Si el precio se aleja demasiado, el estado exige esperar otro retroceso.
+- La etiqueta `CANDIDATA_ENTRADA_REVISION` solo aparece cuando coinciden retesteo 4H defendido, recuperación 15m confirmada y distancia a MA20 de hasta 1.5%. Aun así exige comprobar precio en vivo, stop, spread y recorrido hasta resistencia antes de operar.
+
+### 4. Decisión separada del score
+El informe conserva `technical_score` como ranking heurístico, pero añade `entry_action` para que una puntuación alta no parezca una orden. Entre sus estados están:
+- `VIGILAR_RUPTURA`, `ESPERAR_RETEST_4H`, `ESPERAR_RECLAIM_BASE`, `ESPERAR_APOYO_MA20`.
+- `CANDIDATA_ENTRADA_REVISION`: candidata para revisión humana, no ejecución automática.
+- `NO_PERSEGUIR_FOMO`, `NO_PERSEGUIR_ESPERAR_MA20`, `DESCARTAR_BASE_PERDIDA`, `DESCARTAR_ESTRUCTURA`.
+
+### 5. Calidad de datos
+- La entrada se apoya en velas cerradas 15m, 1h y 4h. El contexto diario/semanal es complementario; si no hay suficiente historial, el informe lo marca y no inventa MACD ni máximos diarios.
+- La consulta de Klines usa `endTime` alineado a la apertura del intervalo, conforme a la documentación pública de Bitunix.
+- Si faltan velas del núcleo intradía, el activo queda `DATOS_INSUFICIENTES`; no se sustituye una vela ausente por una estimación.
+
+### Evidencia y cautelas
+Estudios sobre atención en cripto encuentran relaciones entre atención anormal, actividad y rendimientos, pero también mayor volatilidad; trabajos sobre pump-and-dump documentan el peligro de entrar tarde tras promoción social. La investigación de indicadores técnicos encuentra diferencias por horizonte: los indicadores de precio pueden aportar más en corto plazo y el volumen complementa otras señales. Por eso el radar usa trending para descubrir, precio/estructura para temporizar y volumen solo como confirmación auxiliar. Ninguno de estos estudios valida específicamente los umbrales del bot ni garantiza rentabilidad.
+
+Los umbrales (1.8x volumen, 72h de base, 2 días de defensa, 1.5% de proximidad a MA20) son reglas iniciales explícitas que deben validarse con seguimiento prospectivo y, después, con backtests sin fuga de información, costes, spread y slippage. No son probabilidades de éxito ni reglas probadas para todos los activos.
