@@ -51,7 +51,11 @@ def analyze_hype_base(frame, current_price=None):
         n=len(after)
         tolerance=max((bh-bl)*0.10,bl*0.006)
         min_after=float(after.low.min()) if n else float(d.low.iloc[i])
-        held=min_after>=bl-tolerance
+        # Una mecha aislada bajo el suelo puede ser barrida de liquidez:
+        # invalidamos solo si una vela 4H cierra claramente por debajo.
+        floor_breaches = bool(n and ((after.low < bl-tolerance) &
+                                     (after.close < bl-tolerance*0.15)).any())
+        held=not floor_breaches
         retest=bool(n and float(after.low.min())<=bh*1.015)
         reclaimed=bool(n and float(after.close.iloc[-1])>bh)
         pivots=_pivot_lows(after,bl,tolerance,min_spacing=3) if n>=3 else []
@@ -61,7 +65,7 @@ def analyze_hype_base(frame, current_price=None):
 
         if not held:
             stage,confirmed,reason="RUPTURA_FALLIDA_BASE_PERDIDA",False,(
-                "El precio perforó el mínimo de la base más allá de la tolerancia; estructura invalidada."
+                "Una vela 4H cerró claramente por debajo del mínimo de la base; estructura invalidada."
             )
         elif n>=12 and retest and reclaimed:
             stage="RETEST_BASE_DEFENDIDA"
@@ -87,7 +91,9 @@ def analyze_hype_base(frame, current_price=None):
             "breakout_volume_ratio":vr,"breakout_close_location":close_loc,
             "breakout_body_ratio":body_ratio,"base_width_pct":width,
             "base_support_tests":tests,"base_hold_bars":n,"base_hold_days":hold_days,
-            "base_hold_low":held,"base_retested":retest,"base_reclaimed":reclaimed,
+            "base_hold_low":held,"base_floor_close_breach":floor_breaches,
+            "base_sweep_wick":bool(n and min_after<bl-tolerance and held),
+            "base_retested":retest,"base_reclaimed":reclaimed,
             "distance_to_base_high_pct":dist,"hype_confirmed":bool(confirmed),
             "hype_reason":reason,"breakout_time":int(candle.time) if "time" in d else None,
         }
