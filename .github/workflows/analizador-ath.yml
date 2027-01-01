@@ -1,36 +1,55 @@
-name: Analizador ATH - snapshot
+name: Analizador ATH - estructura y plan
 
 on:
   workflow_dispatch:
     inputs:
       symbol:
-        description: "Símbolo del contrato, por ejemplo MAGMAUSDT"
+        description: "Contrato perpetuo Bitunix, por ejemplo MAGMAUSDT"
         required: true
         default: "MAGMAUSDT"
+        type: string
+      days:
+        description: "Histórico en días (mínimo 2; recomendado 7)"
+        required: true
+        default: "7"
         type: string
 
 permissions:
   contents: read
 
 jobs:
-  snapshot:
+  analysis:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    env:
+      SYMBOL: \${{ inputs.symbol }}
+      DAYS: \${{ inputs.days }}
     steps:
-      - name: Checkout módulo ATH
+      - name: Checkout módulo independiente
         uses: actions/checkout@v4
         with:
           ref: analizador-ath
+
       - name: Preparar Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Descargar datos públicos
-        run: |
-          python analizador-ath/snapshot.py --symbol "${{ inputs.symbol }}" --out ath_snapshot.json
-      - name: Publicar snapshot
+
+      - name: Validar sintaxis
+        run: python -m py_compile analizador-ath/snapshot.py analizador-ath/test_snapshot.py
+
+      - name: Ejecutar pruebas
+        working-directory: analizador-ath
+        run: python -m unittest -v test_snapshot.py
+
+      - name: Descargar histórico y calcular estructura Bitunix
+        run: python analizador-ath/snapshot.py --symbol "$SYMBOL" --days "$DAYS" --out ath_analysis.json
+
+      - name: Publicar informe JSON
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ath-snapshot-${{ inputs.symbol }}-${{ github.run_id }}
-          path: ath_snapshot.json
+          name: ath-analysis-\${{ inputs.symbol }}-\${{ github.run_id }}
+          path: ath_analysis.json
+          if-no-files-found: warn
           retention-days: 30
