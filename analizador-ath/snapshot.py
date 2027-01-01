@@ -229,7 +229,8 @@ def make_plan(structures, trends, vol):
     nearest_support = s1["supports"][0] if s1["supports"] else None
     nearest_resistance = s1["resistances"][0] if s1["resistances"] else None
     aligned = trends["1d"]["state"] == "BULLISH" and trends["4h"]["state"] == "BULLISH"
-    volume_ok = vol.get("pullback_volume_contracting") is True
+    volume_ok = (vol.get("pullback_volume_contracting") is True and
+                 vol.get("impulse_direction") == "LONG")
     plan = {
         "bias": "LONG" if aligned else "MIXED_OR_NO_LONG_BIAS",
         "decision": "WAIT",
