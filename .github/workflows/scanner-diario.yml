@@ -7,6 +7,7 @@ on:
       - ".github/workflows/scanner-diario.yml"
       - "expansion_scanner.py"
       - "pullback_strategy.py"
+      - "hype_strategy.py"
       - "tests/**"
   schedule:
     - cron: "*/10 * * * *"
@@ -50,7 +51,7 @@ jobs:
         run: pip install -r requirements.txt
       - name: Validar sintaxis y pruebas
         run: |
-          python -m py_compile expansion_scanner.py pullback_strategy.py
+          python -m py_compile expansion_scanner.py pullback_strategy.py hype_strategy.py
           python -m unittest discover -s tests -p "test_*.py" -v
       - name: Ejecutar ranking TOP 20 Trending 24h - LONG only
         env:
