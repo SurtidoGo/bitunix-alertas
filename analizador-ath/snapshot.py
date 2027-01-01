@@ -34,7 +34,8 @@ def fetch_klines(symbol, interval, days):
     """Paginate backwards using Bitunix endTime (exclusive), then keep closed candles."""
     step = INTERVAL_MS[interval]
     wanted = max(1, math.ceil(days * 86_400_000 / step))
-    end = int(time.time() * 1000)
+    now_ms = int(time.time() * 1000)
+    end = (now_ms // step) * step  # Bitunix requires an interval-aligned exclusive endTime.
     rows = []
     while len(rows) < wanted:
         batch_limit = min(LIMIT, wanted - len(rows))
@@ -122,6 +123,30 @@ def cluster_levels(points, tolerance_pct=0.0035):
     return result
 
 
+def detect_order_blocks(candles):
+    """Heuristic zones: last opposite candle before an outsized displacement."""
+    vol = atr(candles, 14)
+    if not vol or vol <= 0:
+        return {"demand": [], "supply": []}
+    demand, supply = [], []
+    start = max(1, len(candles) - 80)
+    for i in range(start, len(candles) - 1):
+        c = candles[i]
+        rng = c["high"] - c["low"]
+        body = abs(c["close"] - c["open"])
+        if rng < 1.35 * vol or body / max(rng, 1e-12) < 0.62:
+            continue
+        # The previous opposite candle becomes a candidate origin zone.
+        prev = candles[i-1]
+        if c["close"] > c["open"] and prev["close"] < prev["open"]:
+            demand.append({"low": prev["low"], "high": max(prev["open"], prev["close"]),
+                           "displacement_time": c["time"], "method": "last_bearish_candle_before_bullish_displacement"})
+        elif c["close"] < c["open"] and prev["close"] > prev["open"]:
+            supply.append({"low": min(prev["open"], prev["close"]), "high": prev["high"],
+                           "displacement_time": c["time"], "method": "last_bullish_candle_before_bearish_displacement"})
+    return {"demand": demand[-5:], "supply": supply[-5:]}
+
+
 def structure(candles):
     highs, lows = pivots(candles)
     price = candles[-1]["close"]
@@ -139,6 +164,9 @@ def structure(candles):
         "resistances": resistances[:6],
         "pivot_highs": highs[-8:],
         "pivot_lows": lows[-8:],
+        "order_blocks": detect_order_blocks(candles),
+        "liquidity_pools": {"equal_highs": [x for x in cluster_levels(highs, tolerance) if x["touches"] >= 2][-5:],
+                            "equal_lows": [x for x in cluster_levels(lows, tolerance) if x["touches"] >= 2][-5:]},
         "atr": atr(candles),
         "range_pct_recent": (max(c["high"] for c in recent) / min(c["low"] for c in recent) - 1) * 100,
     }
