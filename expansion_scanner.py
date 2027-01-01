@@ -626,7 +626,7 @@ def write_reports(rows, cg_status, started_at):
         "technical_score", "status", "entry_action", "entry_reason", "price", "hype_stage", "hype_confirmed", "base_high_4h", "base_low_4h", "breakout_volume_ratio_4h", "base_support_tests_4h", "base_hold_bars_4h", "base_hold_days_4h", "base_floor_close_breach_4h", "base_sweep_wick_4h", "breakout_close_location_4h", "breakout_body_ratio_4h", "hype_reason", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "max_entry_extension_pct_15m", "bars_since_impulse_peak_15m", "breakout_volume_ratio_15m", "pullback_reason", "support_4h", "support_tests",
         "support_distance_pct", "distance_to_20d_high_pct", "distance_to_24h_high_pct",
         "price_vs_last_closed_15m_pct", "price_data_misaligned", "last_closed_15m",
-        "last_closed_1h", "last_closed_4h", "technical_warning"
+        "last_closed_1h", "last_closed_4h", "risk_plan_status", "risk_budget_usdt", "risk_leverage", "structural_support_used", "structural_stop", "stop_distance_pct", "position_notional_usdt", "position_margin_usdt", "position_quantity", "risk_note", "technical_warning"
     ]
     with (REPORT_DIR / "latest_report.csv").open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
@@ -673,6 +673,10 @@ def write_reports(rows, cg_status, started_at):
             f"- Distancia al soporte cercano: {row.get('support_distance_pct') if row.get('support_distance_pct') is not None else 'Sin soporte cercano válido'}",
             f"- Distancia al máximo de ventana 20D: {row.get('distance_to_20d_high_pct') if row.get('distance_to_20d_high_pct') is not None else 'Sin contexto diario'}",
             f"- Distancia al máximo 24h: {row.get('distance_to_24h_high_pct') if row.get('distance_to_24h_high_pct') is not None else 'Sin dato 24h'}",
+            f"- Plan de riesgo: {row.get('risk_plan_status')} | presupuesto máximo: {row.get('risk_budget_usdt')} USDT | apalancamiento sugerido: {row.get('risk_leverage')}x",
+            f"- SL estructural referencial: {row.get('structural_stop')} | distancia: {row.get('stop_distance_pct')}%",
+            f"- Posición estimada: nominal {row.get('position_notional_usdt')} USDT | margen {row.get('position_margin_usdt')} USDT | cantidad {row.get('position_quantity')}",
+            f"- Nota de riesgo: {row.get('risk_note')}",
             f"- Desfase precio/último cierre 15m: {row.get('price_vs_last_closed_15m_pct')}% | datos desalineados: {row.get('price_data_misaligned')}",
             f"- Últimas velas cerradas UTC (15m/1h/4h): {row.get('last_closed_15m')} / {row.get('last_closed_1h')} / {row.get('last_closed_4h')}",
             f"- Evidencia: {', '.join(row.get('technical_evidence', [])) or 'Sin evidencia técnica destacable'}",
