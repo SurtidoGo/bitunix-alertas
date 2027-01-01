@@ -88,7 +88,7 @@ class TrendingRadarTests(unittest.TestCase):
             "trend_source": "test", "attention_score": 90,
         }
         frame = make_frame(tight=True)
-        with patch("expansion_scanner.candles", side_effect=[frame, frame, frame, None]):
+        with patch("expansion_scanner.candles", side_effect=[frame, frame, frame, frame, None]):
             result = analyze_long(item)
         self.assertNotIn("side", result)
         self.assertIn("technical_score", result)
