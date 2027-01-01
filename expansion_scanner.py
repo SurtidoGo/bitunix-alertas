@@ -217,7 +217,7 @@ def select_trending_top20(universe, cg_rows, cg_status):
 def candles(symbol, interval, limit=200):
     duration = {"15m": 900000, "1h": 3600000, "4h": 14400000,
                 "1d": 86400000, "1w": 604800000}[interval]
-    minimum_raw = {"15m": 55, "1h": 92, "4h": 90, "1d": 76, "1w": 35}[interval]
+    minimum_raw = {"15m": 65, "1h": 92, "4h": 90, "1d": 76, "1w": 35}[interval]
     now_ms = int(time.time() * 1000)
     # Bitunix usa endTime como límite exclusivo alineado a la apertura del intervalo.
     end_time = (now_ms // duration) * duration
@@ -362,6 +362,16 @@ def analyze_long(item):
         hype = analyze_hype_base(h4, current_price=float(item["price"]))
         md, mw = macd_context(d1), macd_context(w1)
         price = float(item["price"])
+        h1_ma20_series = h1.close.rolling(20).mean()
+        h4_ma20_series = h4.close.rolling(20).mean()
+        h1_ma20 = float(h1_ma20_series.iloc[-1])
+        h4_ma20 = float(h4_ma20_series.iloc[-1])
+        h1_ma20_prev = float(h1_ma20_series.iloc[-6])
+        h4_ma20_prev = float(h4_ma20_series.iloc[-6])
+        h1_ma20_slope_pct = (h1_ma20 / h1_ma20_prev - 1.0) * 100.0 if h1_ma20_prev else 0.0
+        h4_ma20_slope_pct = (h4_ma20 / h4_ma20_prev - 1.0) * 100.0 if h4_ma20_prev else 0.0
+        h1_trend_ok = float(h1.close.iloc[-1]) > h1_ma20 and h1_ma20_slope_pct > 0
+        h4_structure_ok = float(h4.close.iloc[-1]) >= h4_ma20 * 0.985 and h4_ma20_slope_pct > -0.02
         support, tests = support_tests(h4, price)
         score, evidence, warnings = 0, [], []
         if hype["hype_stage"] == "RETEST_BASE_DEFENDIDA":
@@ -462,13 +472,14 @@ def analyze_long(item):
         elif hype_stage == "RETEST_BASE_DEFENDIDA":
             if (hype.get("hype_confirmed") and pullback.get("confirmed")
                     and pullback_stage in ("PRIMER_RETROCESO", "CONTINUACION")
-                    and ma20_distance is not None and abs(ma20_distance) <= 1.5):
+                    and ma20_distance is not None and abs(ma20_distance) <= 1.5
+                    and h1_trend_ok and h4_structure_ok):
                 entry_action, entry_reason = "CANDIDATA_ENTRADA_REVISION", (
                     "Retesteo 4H defendido + recuperación 15m cercana a MA20; revisar precio en vivo y stop."
                 )
             else:
                 entry_action, entry_reason = "ESPERAR_APOYO_MA20", (
-                    "La base ya se defendió; esperar apoyo/recuperación de MA20 en 15m."
+                    "La base ya se defendió; esperar apoyo/recuperación de MA20 en 15m y sesgo 1H/4H favorable."
                 )
         elif pullback_stage in ("EXTENDIDA_ESPERAR_MA20", "PRIMER_RETROCESO_EXTENDIDO",
                                 "RUPTURA_EXTENDIDA_ESPERAR_RETEST"):
@@ -487,6 +498,9 @@ def analyze_long(item):
             "daily_context_available": bool(cd), "weekly_context_available": bool(mw["available"]),
             "change_1h_pct": ((float(h1.close.iloc[-1]) / float(h1.close.iloc[-2]) - 1.0) * 100.0) if len(h1) > 1 else None,
             "change_4h_pct": ((float(h4.close.iloc[-1]) / float(h4.close.iloc[-2]) - 1.0) * 100.0) if len(h4) > 1 else None,
+            "ma20_1h": h1_ma20, "ma20_slope_1h_pct": h1_ma20_slope_pct,
+            "ma20_4h": h4_ma20, "ma20_slope_4h_pct": h4_ma20_slope_pct,
+            "h1_trend_ok": bool(h1_trend_ok), "h4_structure_ok": bool(h4_structure_ok),
             "support_4h": support, "support_tests": tests,
             "hype_stage": hype.get("hype_stage"), "hype_reason": hype.get("hype_reason"),
             "base_hold_days_4h": hype.get("base_hold_days"), "breakout_close_location_4h": hype.get("breakout_close_location"),
@@ -561,7 +575,7 @@ def write_reports(rows, cg_status, started_at):
         "trending_rank", "symbol", "coin_name", "discovery_type", "trend_source",
         "trending_score", "coingecko_rank", "attention_momentum_stage",
         "attention_history_6h", "attention_history_24h", "trend_age_hours",
-        "coingecko_rank_improvement_6h", "change24h_pct", "change_1h_pct", "change_4h_pct", "quoteVol24",
+        "coingecko_rank_improvement_6h", "change24h_pct", "change_1h_pct", "change_4h_pct", "ma20_1h", "ma20_slope_1h_pct", "ma20_4h", "ma20_slope_4h_pct", "h1_trend_ok", "h4_structure_ok", "quoteVol24",
         "technical_score", "status", "entry_action", "entry_reason", "price", "hype_stage", "hype_confirmed", "base_high_4h", "base_low_4h", "breakout_volume_ratio_4h", "base_support_tests_4h", "base_hold_bars_4h", "base_hold_days_4h", "breakout_close_location_4h", "breakout_body_ratio_4h", "hype_reason", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "max_entry_extension_pct_15m", "bars_since_impulse_peak_15m", "breakout_volume_ratio_15m", "pullback_reason", "support_4h", "support_tests",
         "support_distance_pct", "distance_to_daily_high_pct", "technical_warning"
     ]
