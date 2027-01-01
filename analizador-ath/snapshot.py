@@ -302,8 +302,10 @@ def main():
             raise DataError(f"Bitunix no devolvió ticker para {symbol}; verifica el contrato.")
         result["ticker"] = ticker
         result["candles"] = {}
+        history_days = {"15m": days, "1h": days, "4h": max(days, 14), "1d": max(days, 60)}
+        result["history_days_by_interval"] = history_days
         for interval in ("15m", "1h", "4h", "1d"):
-            result["candles"][interval] = fetch_klines(symbol, interval, days)
+            result["candles"][interval] = fetch_klines(symbol, interval, history_days[interval])
         structures = {tf: structure(cs) for tf, cs in result["candles"].items()}
         trends = {tf: trend_state(result["candles"][tf]) for tf in ("15m", "1h", "4h", "1d")}
         vol = volume_diagnostics(result["candles"]["15m"])
