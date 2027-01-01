@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 import pandas as pd
 import numpy as np
+from pullback_strategy import analyze_15m_pullback
 
 BITUNIX_URL = "https://fapi.bitunix.com"
 COINGECKO_URL = "https://api.coingecko.com/api/v3"
@@ -232,7 +233,7 @@ def candles(symbol, interval, limit=200):
     for col in cols:
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
     frame = frame.dropna(subset=cols).sort_values("time").drop_duplicates("time").reset_index(drop=True)
-    duration = {"1h": 3600000, "4h": 14400000, "1d": 86400000, "1w": 604800000}[interval]
+    duration = {"15m": 900000, "1h": 3600000, "4h": 14400000, "1d": 86400000, "1w": 604800000}[interval]
     now_ms = int(time.time() * 1000)
     frame = frame[frame["time"] + duration <= now_ms]
     if len(frame) < minimum:
@@ -339,9 +340,9 @@ def support_tests(frame, current_price=None, window=40):
 def analyze_long(item):
     symbol = item["symbol"]
     try:
-        frames = {tf: candles(symbol, tf, 200) for tf in ("1h", "4h", "1d", "1w")}
-        h1, h4, d1, w1 = frames["1h"], frames["4h"], frames["1d"], frames["1w"]
-        missing = [tf for tf in ("1h", "4h", "1d") if frames[tf] is None]
+        frames = {tf: candles(symbol, tf, 200) for tf in ("15m", "1h", "4h", "1d", "1w")}
+        m15, h1, h4, d1, w1 = frames["15m"], frames["1h"], frames["4h"], frames["1d"], frames["1w"]
+        missing = [tf for tf in ("15m", "1h", "4h", "1d") if frames[tf] is None]
         if missing:
             return {**item, "technical_score": 0, "status": "DATOS INSUFICIENTES",
                     "technical_evidence": [],
@@ -353,10 +354,19 @@ def analyze_long(item):
             return {**item, "technical_score": 0, "status": "DATOS INSUFICIENTES",
                     "technical_evidence": [], "technical_warning": "Historial insuficiente para medir compresión."}
         pressure = pressure_proxy(h1)
+        pullback = analyze_15m_pullback(m15, price=float(item["price"]))
         md, mw = macd_context(d1), macd_context(w1)
         price = float(item["price"])
         support, tests = support_tests(h4, price)
         score, evidence, warnings = 0, [], []
+        if pullback["stage"] == "DESPERTANDO":
+            score += 12; evidence.append("Inicio de impulso alcista detectado en 15m")
+        elif pullback["stage"] == "PRIMER_RETROCESO":
+            score += 18; evidence.append("Primer retroceso hacia MA20 con recuperación/confirmación")
+        elif pullback["stage"] == "CONTINUACION":
+            score += 7; evidence.append("Continuación alcista con medias alineadas en 15m")
+        elif pullback["stage"] == "RIESGO_CAMBIO_TENDENCIA":
+            score -= 18; warnings.append("MA20 perdida y estructura 15m deteriorada")
 
         if c4["atr_ratio"] < 0.78:
             score += 14; evidence.append("ATR 4H en contracción")
@@ -417,6 +427,11 @@ def analyze_long(item):
         return {
             **item, "technical_score": score, "status": status,
             "support_4h": support, "support_tests": tests,
+            "ma5_15m": pullback.get("ma5"), "ma10_15m": pullback.get("ma10"),
+            "ma20_15m": pullback.get("ma20"), "ma20_slope_pct_15m": pullback.get("ma20_slope_pct"),
+            "distance_to_ma20_pct_15m": pullback.get("distance_to_ma20_pct"),
+            "pullback_stage": pullback.get("stage"), "pullback_reason": pullback.get("reason"),
+            "pullback_confirmed": pullback.get("confirmed"), "impulse_pct_15m": pullback.get("impulse_pct"),
             "support_distance_pct": ((price - support) / price * 100.0) if support > 0 else None,
             "distance_to_daily_high_pct": distance,
             "compression_4h_pct": c4["width_pct"], "atr_ratio_4h": c4["atr_ratio"],
@@ -469,7 +484,7 @@ def write_reports(rows, cg_status, started_at):
     fields = [
         "trending_rank", "symbol", "coin_name", "discovery_type", "trend_source",
         "trending_score", "coingecko_rank", "change24h_pct", "quoteVol24",
-        "technical_score", "status", "price", "support_4h", "support_tests",
+        "technical_score", "status", "price", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "pullback_reason", "support_4h", "support_tests",
         "support_distance_pct", "distance_to_daily_high_pct", "technical_warning"
     ]
     with (REPORT_DIR / "latest_report.csv").open("w", newline="", encoding="utf-8-sig") as f:
@@ -505,6 +520,9 @@ def write_reports(rows, cg_status, started_at):
             f"- Score trending: {row['trending_score']:.1f}/100",
             f"- Score técnico LONG: {row.get('technical_score', 0)}/100",
             f"- Precio: {row['price']:.10g}",
+            f"- Etapa de entrada 15m: {row.get('pullback_stage', 'SIN DATOS')} — {row.get('pullback_reason', '')}",
+            f"- MA5/MA10/MA20 15m: {row.get('ma5_15m')} / {row.get('ma10_15m')} / {row.get('ma20_15m')}",
+            f"- Distancia a MA20 15m: {row.get('distance_to_ma20_pct_15m')}",
             f"- Soporte 4H cercano estimado: {row.get('support_4h', 0):.10g}",
             f"- Distancia al soporte cercano: {row.get('support_distance_pct') if row.get('support_distance_pct') is not None else 'Sin soporte cercano válido'}",
             f"- Distancia al máximo de base diaria: {row.get('distance_to_daily_high_pct', 0):.2f}%",
