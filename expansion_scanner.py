@@ -562,7 +562,7 @@ def write_reports(rows, cg_status, started_at):
         "trending_score", "coingecko_rank", "attention_momentum_stage",
         "attention_history_6h", "attention_history_24h", "trend_age_hours",
         "coingecko_rank_improvement_6h", "change24h_pct", "change_1h_pct", "change_4h_pct", "quoteVol24",
-        "technical_score", "status", "entry_action", "entry_reason", "price", "hype_stage", "hype_confirmed", "base_high_4h", "base_low_4h", "breakout_volume_ratio_4h", "base_support_tests_4h", "base_hold_bars_4h", "hype_reason", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "pullback_reason", "support_4h", "support_tests",
+        "technical_score", "status", "entry_action", "entry_reason", "price", "hype_stage", "hype_confirmed", "base_high_4h", "base_low_4h", "breakout_volume_ratio_4h", "base_support_tests_4h", "base_hold_bars_4h", "base_hold_days_4h", "breakout_close_location_4h", "breakout_body_ratio_4h", "hype_reason", "pullback_stage", "ma5_15m", "ma10_15m", "ma20_15m", "distance_to_ma20_pct_15m", "max_entry_extension_pct_15m", "bars_since_impulse_peak_15m", "breakout_volume_ratio_15m", "pullback_reason", "support_4h", "support_tests",
         "support_distance_pct", "distance_to_daily_high_pct", "technical_warning"
     ]
     with (REPORT_DIR / "latest_report.csv").open("w", newline="", encoding="utf-8-sig") as f:
@@ -608,7 +608,7 @@ def write_reports(rows, cg_status, started_at):
             f"- Distancia a MA20 15m: {row.get('distance_to_ma20_pct_15m')}",
             f"- Soporte 4H cercano estimado: {row.get('support_4h', 0):.10g}",
             f"- Distancia al soporte cercano: {row.get('support_distance_pct') if row.get('support_distance_pct') is not None else 'Sin soporte cercano válido'}",
-            f"- Distancia al máximo de base diaria: {row.get('distance_to_daily_high_pct', 0):.2f}%",
+            f"- Distancia al máximo de base diaria: {f'{row.get(\'distance_to_daily_high_pct\'):.2f}%' if row.get('distance_to_daily_high_pct') is not None else 'Sin contexto diario'}",
             f"- Evidencia: {', '.join(row.get('technical_evidence', [])) or 'Sin evidencia técnica destacable'}",
             f"- Advertencias: {row.get('technical_warning') or 'Ninguna detectada por reglas básicas'}",
             "",
