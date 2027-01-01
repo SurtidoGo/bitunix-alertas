@@ -12,6 +12,7 @@ import pandas as pd
 import numpy as np
 from pullback_strategy import analyze_15m_pullback
 from hype_strategy import analyze_hype_base
+from risk_management import build_risk_plan
 
 BITUNIX_URL = "https://fapi.bitunix.com"
 COINGECKO_URL = "https://api.coingecko.com/api/v3"
@@ -522,8 +523,18 @@ def analyze_long(item):
             entry_action, entry_reason = "DATOS_DESALINEADOS_NO_ENTRAR", (
                 "El precio actual se aleja demasiado del último cierre 15m; esperar velas nuevas y verificar el contrato."
             )
+        risk_plan = build_risk_plan(
+            entry_price=price, support_4h=support,
+            base_low_4h=hype.get("base_low"),
+            atr_4h=float(h4["atr"].iloc[-1]),
+            technical_score=score,
+            hype_confirmed=hype.get("hype_confirmed", False),
+            pullback_confirmed=pullback.get("confirmed", False),
+            h1_trend_ok=h1_trend_ok, h4_structure_ok=h4_structure_ok,
+            max_risk_usdt=10.0,
+        )
         return {
-            **item, "technical_score": score, "status": status,
+            **item, **risk_plan, "technical_score": score, "status": status,
             "entry_action": entry_action, "entry_reason": entry_reason,
             "daily_context_available": bool(cd), "weekly_context_available": bool(mw["available"]),
             "change_1h_pct": ((float(h1.close.iloc[-1]) / float(h1.close.iloc[-2]) - 1.0) * 100.0) if len(h1) > 1 else None,
