@@ -1,11 +1,14 @@
 import unittest
+import json
+import tempfile
+from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
 from expansion_scanner import (
     add_indicators, compression_metrics, macd_context, pressure_proxy,
-    support_tests, select_trending_top20, analyze_long
+    support_tests, select_trending_top20, analyze_long, enrich_trending_history
 )
 
 
@@ -78,6 +81,50 @@ class TrendingRadarTests(unittest.TestCase):
         self.assertIn("USDT", STABLE_BASES)
         self.assertIn("XAU", SYNTHETIC_BASES)
         self.assertIn("NVDA", SYNTHETIC_BASES)
+
+
+    def test_trending_history_detects_new_attention_and_rank_improvement(self):
+        now = datetime(2027, 1, 1, 4, 0, tzinfo=timezone.utc)
+        history = [
+            {"symbol": "AAAUSDT", "discovery_type": "EXTERNAL_TRENDING",
+             "coingecko_rank": 8, "created": (now - timedelta(minutes=20)).isoformat()},
+            {"symbol": "AAAUSDT", "discovery_type": "EXTERNAL_TRENDING",
+             "coingecko_rank": 5, "created": (now - timedelta(minutes=10)).isoformat()},
+        ]
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as f:
+            for row in history:
+                f.write(json.dumps(row) + "\\n")
+            path = f.name
+        rows = [{"symbol": "AAAUSDT", "discovery_type": "EXTERNAL_TRENDING",
+                 "coingecko_rank": 2}]
+        try:
+            enrich_trending_history(rows, history_file=path, now=now)
+        finally:
+            import os
+            os.unlink(path)
+        self.assertEqual(rows[0]["attention_history_6h"], 3)
+        self.assertEqual(rows[0]["coingecko_rank_improvement_6h"], 6)
+        self.assertEqual(rows[0]["attention_momentum_stage"], "TRENDING_ACELERANDO")
+
+    def test_bitunix_fallback_is_not_mislabelled_as_social_trending(self):
+        rows = [{"symbol": "BBB", "discovery_type": "BITUNIX_TRENDING_FALLBACK"}]
+        enrich_trending_history(rows, history_file="/path/that/does/not/exist")
+        self.assertEqual(rows[0]["attention_momentum_stage"], "BITUNIX_TRENDING_FALLBACK")
+
+    def test_missing_daily_context_does_not_discard_intraday_analysis(self):
+        item = {
+            "symbol": "TESTUSDT", "base": "TEST", "price": 1.0,
+            "change24h_pct": 3.0, "range24h_pct": 8.0,
+            "quoteVol24": 500000, "trending_score": 75,
+            "trending_rank": 1, "discovery_type": "EXTERNAL_TRENDING",
+            "trend_source": "test", "attention_score": 90,
+        }
+        frame = make_frame(tight=True)
+        with patch("expansion_scanner.candles", side_effect=[frame, frame, frame, None, None]):
+            result = analyze_long(item)
+        self.assertNotEqual(result["status"], "DATOS INSUFICIENTES")
+        self.assertFalse(result["daily_context_available"])
+        self.assertIn("entry_action", result)
 
     def test_analysis_is_long_only(self):
         item = {
