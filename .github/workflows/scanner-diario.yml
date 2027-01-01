@@ -8,6 +8,7 @@ on:
       - "expansion_scanner.py"
       - "pullback_strategy.py"
       - "hype_strategy.py"
+      - "README_RADAR_EXPANSIONES.md"
       - "tests/**"
   schedule:
     - cron: "*/10 * * * *"
