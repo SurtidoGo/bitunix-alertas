@@ -106,6 +106,17 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result["history_count"], 2)
         self.assertIn("ratio real", " ".join(result["limitations"]).lower())
 
+    def test_funding_context_falls_back_to_batch_endpoint(self):
+        batch = [{"symbol": "MAGMAUSDT", "fundingRate": "0.0004",
+                  "fundingInterval": 8, "nextFundingTime": "1800000000000"}]
+        with patch.object(ath, "get_json", side_effect=[
+            ath.DataError("single endpoint unavailable"), batch, []
+        ]) as request:
+            result = ath.funding_context("MAGMAUSDT")
+        self.assertEqual(result["current_rate_source"], "BATCH_ENDPOINT_FALLBACK")
+        self.assertEqual(result["positioning_proxy"], "LONGS_PAY_SHORTS")
+        self.assertEqual(request.call_count, 3)
+
     def test_funding_context_keeps_current_rate_when_history_endpoint_fails(self):
         current = [{"symbol": "MAGMAUSDT", "fundingRate": "-0.0002",
                     "fundingInterval": 4, "nextFundingTime": "1800000000000"}]
