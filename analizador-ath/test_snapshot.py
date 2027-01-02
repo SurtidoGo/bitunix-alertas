@@ -104,6 +104,7 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result["positioning_proxy"], "LONGS_PAY_SHORTS")
         self.assertEqual(result["extremity_heuristic"], "HIGH_POSITIVE")
         self.assertEqual(result["estimated_funding_cost_per_100_usdt_if_rate_unchanged"], 0.12)
+        self.assertEqual(result["estimated_cost_by_notional_usdt_if_rate_unchanged"]["20"], 0.024)
         self.assertEqual(result["history_count"], 2)
         self.assertIn("ratio real", " ".join(result["limitations"]).lower())
 
