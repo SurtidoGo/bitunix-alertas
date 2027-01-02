@@ -615,7 +615,7 @@ def trend_state(candles):
     }
 
 
-def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None):
+def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None, live_price=None):
     s1, s15 = structures["1h"], structures["15m"]
     price = s15["last_price"]
     nearest_support = s1["supports"][0] if s1["supports"] else None
@@ -627,8 +627,25 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None):
         trends["1d"].get("macd_signal_state") == "BULLISH" and
         trends["4h"].get("macd_signal_state") == "BULLISH"
     )
-    daily_extension_pct = trends["1d"].get("price_vs_sma20_pct")
-    four_hour_extension_pct = trends["4h"].get("price_vs_sma20_pct")
+    # Extension must be measured from the same current ticker price across
+    # timeframes, not each timeframe's older last candle close. This avoids
+    # stale 4H closes falsely classifying a retraced price as severely extended.
+    try:
+        extension_reference_price = float(live_price) if live_price is not None else float(price)
+        if not math.isfinite(extension_reference_price) or extension_reference_price <= 0:
+            extension_reference_price = float(price)
+    except (TypeError, ValueError):
+        extension_reference_price = float(price)
+    daily_sma20 = trends["1d"].get("sma20")
+    four_hour_sma20 = trends["4h"].get("sma20")
+    daily_extension_pct = (
+        round((extension_reference_price / daily_sma20 - 1) * 100, 3)
+        if daily_sma20 and daily_sma20 > 0 else trends["1d"].get("price_vs_sma20_pct")
+    )
+    four_hour_extension_pct = (
+        round((extension_reference_price / four_hour_sma20 - 1) * 100, 3)
+        if four_hour_sma20 and four_hour_sma20 > 0 else trends["4h"].get("price_vs_sma20_pct")
+    )
     # Separate a normal/extended trend from a truly stretched move.
     # A moderate distance from 4H SMA20 is a watch condition, not an automatic block:
     # strong trends can remain above the average while building a healthy pullback.
@@ -678,13 +695,17 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None):
         "extension_guard": {
             "is_overextended": is_overextended,
             "daily_price_vs_sma20_pct": daily_extension_pct,
-            "daily_limit_pct": 20,
+            "daily_limit_pct": 25,
             "four_hour_price_vs_sma20_pct": four_hour_extension_pct,
             "four_hour_limit_pct": 15,
             "watch_only": extension_watch and not is_overextended,
             "watch_daily_limit_pct": 15,
             "watch_four_hour_limit_pct": 8,
-            "method": "Severe extension blocks chasing; moderate extension is a caution only and must be assessed with structure, pullback and volume. Not a valuation measure."
+            "reference_price": extension_reference_price,
+            "reference_price_source": "LIVE_TICKER_OR_15M_LIVE_REFERENCE",
+            "daily_sma20": daily_sma20,
+            "four_hour_sma20": four_hour_sma20,
+            "method": "Current ticker reference price compared with each timeframe SMA20; do not use stale timeframe candle closes for extension. Severe extension blocks chasing; moderate extension is a caution only."
         },
         "decision": "WAIT",
         "actionability": "NOT_ACTIONABLE_WAITING_FOR_CONFIRMATION",
@@ -1181,7 +1202,8 @@ def main():
             make_plan(
                 structures, trends, vol, volume_by_timeframe["1h"], volume_by_timeframe["4h"],
                 result["derivatives_context"]["funding"].get("data")
-                if result["derivatives_context"]["funding"].get("status") == "OK" else None
+                if result["derivatives_context"]["funding"].get("status") == "OK" else None,
+                live_price=live_price
             ),
             recent_gap_counts
         )
