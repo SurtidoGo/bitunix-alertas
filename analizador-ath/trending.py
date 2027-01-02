@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Discover and analyze Bitunix USDT perpetual trending candidates using public endpoints."""
-# Scanner version: 1.2.1
+# Scanner version: 1.3.0
 import argparse
 import json
 import math
@@ -36,6 +36,16 @@ COMMODITY_HINTS = (
     "COMMODITY", "PRECIOUS METAL", "CRUDE OIL", "NATURAL GAS",
     "GOLD", "SILVER", "PLATINUM", "PALLADIUM", "BRENT", "WTI"
 )
+# Bitunix may list tokenized equity/ETF/volatility products alongside crypto.
+# These exact underlyings are not eligible for this crypto-only scanner.
+NON_CRYPTO_FUND_BASES = {
+    "SOXS", "SQQQ", "UVXY", "TQQQ", "SPXL", "SPXS",
+    "SPY", "QQQ", "DIA", "IWM", "VIX", "VXX", "SVXY",
+    "BOIL", "KOLD", "UNG", "USO", "TLT", "SH", "PSQ",
+    "UUP", "ARKK", "GLD", "SLV", "GDX", "GDXJ"
+}
+NON_CRYPTO_HINTS = ("ETF", "ETN", "EQUITY", "STOCK", "INDEX", "LEVERAGED FUND", "VOLATILITY INDEX")
+MIN_QUOTE_VOLUME_24H_USDT = 250_000
 
 
 def is_commodity_contract(symbol, pair):
@@ -54,7 +64,24 @@ def is_commodity_contract(symbol, pair):
         return True, "commodity_metadata"
     return False, None
 
-def discover_candidates(limit=20, universe=250):
+
+
+def is_non_crypto_fund_contract(symbol, pair):
+    base = str(pair.get("base") or "").upper().strip()
+    normalized_symbol = str(symbol or "").upper().strip()
+    if not base and normalized_symbol.endswith("USDT"):
+        base = normalized_symbol[:-4]
+    if base in NON_CRYPTO_FUND_BASES:
+        return True, f"non_crypto_fund_base:{base}"
+    metadata = " ".join(str(pair.get(key, "")) for key in (
+        "assetType", "asset_type", "category", "underlyingType",
+        "underlying_type", "productType", "product_type", "name", "description"
+    )).upper()
+    if any(hint in metadata for hint in NON_CRYPTO_HINTS):
+        return True, "non_crypto_fund_metadata"
+    return False, None
+
+def discover_candidates(limit=20, universe=400):
     # Public Bitunix endpoints; no API key or account access is used.
     from snapshot import get_json
 
@@ -69,6 +96,7 @@ def discover_candidates(limit=20, universe=250):
     }
     candidates = []
     excluded_commodities = []
+    excluded_non_crypto_funds = []
     for row in tickers:
         if not isinstance(row, dict):
             continue
@@ -82,13 +110,17 @@ def discover_candidates(limit=20, universe=250):
         if commodity:
             excluded_commodities.append({"symbol": symbol, "reason": commodity_reason})
             continue
+        non_crypto_fund, fund_reason = is_non_crypto_fund_contract(symbol, pair)
+        if non_crypto_fund:
+            excluded_non_crypto_funds.append({"symbol": symbol, "reason": fund_reason})
+            continue
         last = as_float(row.get("lastPrice") or row.get("last") or row.get("markPrice"))
         opened = as_float(row.get("open"))
         turnover = as_float(row.get("quoteVol"))
         base_volume = as_float(row.get("baseVol"))
         high = as_float(row.get("high"))
         low = as_float(row.get("low"))
-        if last <= 0 or opened <= 0 or turnover <= 0:
+        if last <= 0 or opened <= 0 or turnover < MIN_QUOTE_VOLUME_24H_USDT:
             continue
         change_pct = (last / opened - 1.0) * 100.0
         # Long-oriented ranking: positive 24h momentum gets priority.
@@ -111,7 +143,7 @@ def discover_candidates(limit=20, universe=250):
     # falling/flat assets. If fewer than 20 qualify, report fewer candidates.
     positive = [x for x in liquid if x["long_momentum_eligible"]]
     ranked = sorted(positive, key=lambda x: (x["score"], x["quote_volume_24h_usdt"]), reverse=True)
-    return ranked[:limit], len(candidates), len(liquid), excluded_commodities, len(positive)
+    return ranked[:limit], len(candidates), len(liquid), excluded_commodities, excluded_non_crypto_funds, len(positive)
 
 
 def compact_result(candidate, analysis):
@@ -177,14 +209,14 @@ def main():
     parser.add_argument("--limit", type=int, default=20)
     parser.add_argument("--days", type=int, default=7)
     parser.add_argument("--out", default="ath_trending.json")
-    parser.add_argument("--universe", type=int, default=250)
+    parser.add_argument("--universe", type=int, default=400)
     parser.add_argument("--pause", type=float, default=0.25)
     args = parser.parse_args()
     if not 1 <= args.limit <= 50 or not 2 <= args.days <= 30 or args.universe < args.limit:
         parser.error("limit 1-50, days 2-30 y universe >= limit son obligatorios.")
 
     started = datetime.now(timezone.utc)
-    candidates, exchange_count, liquid_count, excluded_commodities, positive_in_liquid = discover_candidates(args.limit, args.universe)
+    candidates, exchange_count, liquid_count, excluded_commodities, excluded_non_crypto_funds, positive_in_liquid = discover_candidates(args.limit, args.universe)
     results = []
     for index, candidate in enumerate(candidates, 1):
         symbol = candidate["symbol"]
@@ -228,14 +260,17 @@ def main():
             "positive_momentum_candidates": sum(1 for x in results if x.get("long_momentum_eligible")),
             "negative_or_flat_fallbacks": 0,
             "requested_liquid_universe": args.universe,
+            "minimum_quote_volume_24h_usdt": MIN_QUOTE_VOLUME_24H_USDT,
             "commodity_contracts_excluded": len(excluded_commodities),
             "excluded_commodity_symbols": excluded_commodities,
+            "non_crypto_fund_contracts_excluded": len(excluded_non_crypto_funds),
+            "excluded_non_crypto_fund_symbols": excluded_non_crypto_funds,
             "positive_momentum_in_liquid_universe": positive_in_liquid
         },
         "settings": {"history_days": args.days, "timeframes": ["15m", "1h", "4h", "1d"]},
         "results": results,
         "limitations": [
-            "Top 20 LONG: solo contratos USDT abiertos con variación positiva de 24h dentro del universo líquido; si hay menos de 20, se publican menos, nunca se rellenan con monedas bajistas/neutrales.",
+            "Top 20 LONG: solo contratos USDT abiertos, variación positiva de 24h y volumen cotizado mínimo de 250.000 USDT; excluye materias primas y productos ETF/índices conocidos. Si hay menos de 20, se publican menos, nunca se rellenan con activos bajistas/neutrales.",
             "Se excluyen materias primas mediante lista conservadora de subyacentes conocidos y metadatos del contrato; revisar la lista si Bitunix añade nuevos símbolos de commodities.",
             "Los cruces SMA20/SMA50 son detectores técnicos retrospectivos/proximidad, no predicciones.",
             "Los análisis individuales pueden quedar DATA_INSUFFICIENT; no se rellenan datos faltantes ni se inventan entradas.",
