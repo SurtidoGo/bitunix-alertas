@@ -97,14 +97,23 @@ def dexscreener_search(symbol, reference_price=None):
     else:
         candidates.sort(key=lambda x: float(x.get("liquidity_usd") or 0), reverse=True)
         ranking_method = "LIQUIDITY_DESCENDING_NO_PRICE_REFERENCE"
+    price_compatible = [
+        item for item in candidates
+        if item.get("price_distance_from_bitunix_pct") is not None
+        and item["price_distance_from_bitunix_pct"] <= 5.0
+    ]
     return {"identity_status": "UNVERIFIED_SYMBOL_MATCHES",
             "requested_bitunix_symbol": requested_symbol,
             "searched_base_symbol": asset_symbol,
             "reference_price_usd": reference_price,
             "ranking_method": ranking_method,
+            "price_compatibility_threshold_pct": 5.0 if reference_price else None,
+            "price_compatible_candidate_count": len(price_compatible),
+            "price_compatible_candidates": price_compatible[:5],
             "warning": "Coincidencia de ticker base y proximidad de precio son solo filtros de candidatos; no demuestran que sea el mismo activo ni contrato que el perpetuo Bitunix.",
             "pair_candidate_count": pair_candidate_count,
             "unique_token_candidate_count": len(candidates),
+            "ticker_collision_count": max(0, len(candidates) - len(price_compatible)) if reference_price else None,
             "candidate_count": len(candidates), "candidates": candidates[:12]}
 
 
