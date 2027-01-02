@@ -29,6 +29,11 @@ class TrendingScannerTests(unittest.TestCase):
         )
         self.assertFalse(excluded)
         self.assertIsNone(reason)
+        gas_excluded, gas_reason = trending.is_commodity_contract(
+            "GASUSDT", {"base": "GAS", "category": "Crypto"}
+        )
+        self.assertFalse(gas_excluded)
+        self.assertIsNone(gas_reason)
 
     def test_top20_never_fills_with_negative_or_flat_assets_and_excludes_commodities(self):
         tickers = [
