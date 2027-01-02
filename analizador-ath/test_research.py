@@ -81,8 +81,8 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(report["sources"]["defillama"]["status"], "NOT_CONFIGURED")
         self.assertEqual(report["sources"]["cryptopanic_news"]["status"], "NOT_CONFIGURED")
         self.assertEqual(report["project_identity"]["status"], "UNVERIFIED_SYMBOL_ONLY")
-        self.assertEqual(report["sources"]["social_mentions"]["status"], "NOT_INTEGRATED")
-        self.assertEqual(report["social_risk_flags"]["status"], "SOCIAL_SOURCE_NOT_INTEGRATED")
+        self.assertEqual(report["sources"]["social_mentions"]["status"], "NOT_CONFIGURED")
+        self.assertEqual(report["social_risk_flags"]["status"], "SOCIAL_SOURCE_NOT_CONFIGURED_OR_UNAVAILABLE")
 
     def test_magma_registry_contains_primary_source_identity_and_defillama_slug(self):
         asset = research.registry_asset("MAGMAUSDT")
@@ -236,6 +236,27 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["onchain_supply_as_pct_of_project_max"], 95.0)
         over = research.compare_supply_to_project_max(1100000000, 1000000000)
         self.assertEqual(over["status"], "EXCEEDS_PROJECT_CLAIM")
+
+    def test_x_social_search_uses_secret_and_returns_posts_without_sentiment_score(self):
+        payload = {"data": [{
+            "id": "123", "text": "Magma Finance liquidity concerns",
+            "created_at": "2027-01-01T10:00:00Z", "author_id": "42",
+            "lang": "en", "public_metrics": {"like_count": 10, "reply_count": 2}
+        }]}
+        with patch.dict(research.os.environ, {"X_BEARER_TOKEN": "test-token"}), \
+             patch.object(research, "request_json", return_value=payload) as request:
+            result = research.x_social_search("Magma Finance", "MAGMA", "Magma_Finance")
+        self.assertEqual(result["result_count"], 1)
+        self.assertIn("from:Magma_Finance", result["query"])
+        self.assertEqual(request.call_args.kwargs["headers"]["Authorization"], "Bearer test-token")
+        self.assertNotIn("sentiment_score", result)
+        flags = research.extract_social_risk_flags({"status": "OK", "data": result})
+        self.assertEqual(flags["status"], "SOCIAL_RISK_MENTIONS_FOUND_REQUIRES_VERIFICATION")
+
+    def test_x_social_search_is_not_configured_without_secret(self):
+        with patch.dict(research.os.environ, {}, clear=True):
+            result = research.x_social_search("Magma Finance", "MAGMA", "Magma_Finance")
+        self.assertEqual(result["status"], "NOT_CONFIGURED")
 
     def test_google_news_rss_parses_title_date_and_publisher(self):
         xml = b"""<?xml version='1.0'?><rss><channel>
