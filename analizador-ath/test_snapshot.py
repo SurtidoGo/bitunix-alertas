@@ -107,6 +107,28 @@ class AnalyzerTests(unittest.TestCase):
         self.assertIsNone(plan["entry_zone"])
 
 
+    def test_recent_gap_count_detects_missing_bars_in_latest_window(self):
+        rows = [candle(i, 10, 11, 9, 10.5) for i in [0, 1, 2, 4, 5, 8]]
+        self.assertEqual(ath.count_recent_gaps(rows, "15m", 6), 3)
+
+    def test_recent_data_gap_guard_clears_all_trade_levels(self):
+        plan = {
+            "decision": "SETUP_IN_REVIEW",
+            "actionability": "MANUAL_REVIEW_REQUIRED_NOT_AN_ORDER",
+            "entry_zone": {"low": 10, "high": 11},
+            "stop_loss_reference": 9, "take_profit_1": 12,
+            "take_profit_2": 13, "invalidation": "close below 9"
+        }
+        guarded = ath.apply_recent_gap_guard(plan, {
+            "15m_last_16_bars": 1, "1h_last_6_bars": 0, "4h_last_3_bars": 0
+        })
+        self.assertEqual(guarded["decision"], "WAIT")
+        self.assertEqual(guarded["actionability"], "BLOCKED_RECENT_DATA_GAPS")
+        self.assertIsNone(guarded["entry_zone"])
+        self.assertIsNone(guarded["stop_loss_reference"])
+        self.assertIsNone(guarded["take_profit_1"])
+        self.assertIsNone(guarded["take_profit_2"])
+
     def test_fetch_klines_continues_after_a_short_page(self):
         step = ath.INTERVAL_MS["15m"]
         now_ms = 1_800_000_000_000
