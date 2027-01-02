@@ -26,10 +26,6 @@ on:
         description: "Contrato exacto del token (opcional)"
         required: false
         type: string
-      coingecko_id:
-        description: "CoinGecko ID validado (opcional)"
-        required: false
-        type: string
       defillama_slug:
         description: "Slug exacto de protocolo DeFiLlama (opcional)"
         required: false
@@ -47,9 +43,7 @@ jobs:
       DAYS: ${{ inputs.days || '7' }}
       CHAIN: ${{ inputs.chain || '' }}
       CONTRACT: ${{ inputs.contract || '' }}
-      COINGECKO_ID: ${{ inputs.coingecko_id || '' }}
       DEFILLAMA_SLUG: ${{ inputs.defillama_slug || '' }}
-      COINGECKO_DEMO_API_KEY: ${{ secrets.COINGECKO_DEMO_API_KEY }}
       CRYPTOPANIC_AUTH_TOKEN: ${{ secrets.CRYPTOPANIC_AUTH_TOKEN }}
     steps:
       - name: Checkout módulo ATH
@@ -73,7 +67,6 @@ jobs:
         run: |
           args=(--symbol "$SYMBOL" --out ath_research.json)
           if [ -n "$CHAIN" ] && [ -n "$CONTRACT" ]; then args+=(--chain "$CHAIN" --contract "$CONTRACT"); fi
-          if [ -n "$COINGECKO_ID" ]; then args+=(--coingecko-id "$COINGECKO_ID"); fi
           if [ -n "$DEFILLAMA_SLUG" ]; then args+=(--defillama-slug "$DEFILLAMA_SLUG"); fi
           python analizador-ath/research.py "${args[@]}"
       - name: Publicar informes JSON
