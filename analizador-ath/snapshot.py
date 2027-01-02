@@ -31,20 +31,30 @@ def get_json(path, params):
 
 
 def fetch_klines(symbol, interval, days):
-    """Paginate backwards using Bitunix endTime (exclusive), then keep closed candles."""
+    """Paginate backwards with Bitunix's exclusive endTime until the window is covered
+    or the exchange confirms there are no older candles (new listing / limited history).
+    A short page is NOT treated as end-of-history: always try the next older page.
+    """
     step = INTERVAL_MS[interval]
     wanted = max(1, math.ceil(days * 86_400_000 / step))
     now_ms = int(time.time() * 1000)
-    end = (now_ms // step) * step  # Bitunix requires an interval-aligned exclusive endTime.
-    rows = []
-    while len(rows) < wanted:
-        batch_limit = min(LIMIT, wanted - len(rows))
+    cutoff = now_ms - days * 86_400_000
+    end = (now_ms // step) * step
+    rows = {}
+    max_pages = math.ceil(wanted / LIMIT) + 10
+
+    for _ in range(max_pages):
+        remaining = wanted - len(rows)
+        if remaining <= 0:
+            break
+        batch_limit = min(LIMIT, remaining)
         data = get_json("/api/v1/futures/market/kline", {
             "symbol": symbol, "interval": interval, "endTime": end,
             "limit": batch_limit, "type": "LAST_PRICE"
         })
         if not isinstance(data, list) or not data:
             break
+
         parsed = []
         for item in data:
             try:
@@ -59,16 +69,24 @@ def fetch_klines(symbol, interval, days):
                 continue
         if not parsed:
             break
-        rows.extend(parsed)
+
+        before = len(rows)
+        for candle in parsed:
+            rows[candle["time"]] = candle
         oldest = min(c["time"] for c in parsed)
-        if oldest >= end or len(parsed) < batch_limit:
+
+        # Bitunix documents endTime as exclusive. If it does not move backwards,
+        # stop rather than repeatedly downloading the same page.
+        if oldest >= end or len(rows) == before:
+            break
+        if oldest <= cutoff:
             break
         end = oldest
         time.sleep(0.12)
-    unique = {c["time"]: c for c in rows}
-    candles = sorted(unique.values(), key=lambda c: c["time"])
+
+    candles = sorted(rows.values(), key=lambda c: c["time"])
     now = int(time.time() * 1000)
-    # API says only closed candles are returned; still guard against malformed/future rows.
+    # The API returns closed candles; also reject malformed/future rows locally.
     candles = [c for c in candles if c["time"] + step <= now]
     if len(candles) < min(8, wanted):
         raise DataError(f"Histórico insuficiente {interval}: {len(candles)} velas")
@@ -147,9 +165,10 @@ def detect_order_blocks(candles):
     return {"demand": demand[-5:], "supply": supply[-5:]}
 
 
-def structure(candles):
+def structure(candles, reference_price=None):
     highs, lows = pivots(candles)
-    price = candles[-1]["close"]
+    last_closed_price = candles[-1]["close"]
+    price = float(reference_price) if reference_price is not None else last_closed_price
     tolerance = max(0.0035, (atr(candles) or price * 0.01) / price * 0.35)
     supports = [x for x in cluster_levels(lows, tolerance) if x["price"] < price]
     resistances = [x for x in cluster_levels(highs, tolerance) if x["price"] > price]
@@ -158,6 +177,9 @@ def structure(candles):
     recent = candles[-min(20, len(candles)):]
     return {
         "last_price": price,
+        "last_closed_candle_close": last_closed_price,
+        "live_vs_last_close_pct": round((price / last_closed_price - 1) * 100, 4) if last_closed_price else None,
+        "price_reference": "LIVE_TICKER" if reference_price is not None else "LAST_CLOSED_CANDLE",
         "window_high": max(c["high"] for c in candles),
         "window_low": min(c["low"] for c in candles),
         "supports": supports[:6],
@@ -302,14 +324,20 @@ def main():
         if not ticker:
             raise DataError(f"Bitunix no devolvió ticker para {symbol}; verifica el contrato.")
         result["ticker"] = ticker
+        ticker_snapshot_ms = int(time.time() * 1000)
+        live_price = float(ticker.get("lastPrice") or ticker.get("markPrice"))
+        if not math.isfinite(live_price) or live_price <= 0:
+            raise DataError("Ticker Bitunix sin lastPrice/markPrice válido.")
+        result["ticker_snapshot_at"] = datetime.fromtimestamp(ticker_snapshot_ms / 1000, timezone.utc).isoformat()
         result["candles"] = {}
         history_days = {"15m": days, "1h": days, "4h": max(days, 14), "1d": max(days, 60)}
         result["history_days_by_interval"] = history_days
         for interval in ("15m", "1h", "4h", "1d"):
             result["candles"][interval] = fetch_klines(symbol, interval, history_days[interval])
-        structures = {tf: structure(cs) for tf, cs in result["candles"].items()}
-        # Use the live Bitunix last price for entry-distance checks, not a potentially older 15m close.
-        structures["15m"]["last_price"] = float(ticker.get("lastPrice") or result["candles"]["15m"][-1]["close"])
+        structures = {
+            tf: structure(cs, reference_price=live_price if tf == "15m" else None)
+            for tf, cs in result["candles"].items()
+        }
         trends = {tf: trend_state(result["candles"][tf]) for tf in ("15m", "1h", "4h", "1d")}
         vol = volume_diagnostics(result["candles"]["15m"])
         result["market_structure"] = structures
@@ -321,8 +349,30 @@ def main():
             "oldest_15m_utc": datetime.fromtimestamp(result["candles"]["15m"][0]["time"]/1000, timezone.utc).isoformat(),
             "newest_15m_utc": datetime.fromtimestamp(result["candles"]["15m"][-1]["time"]/1000, timezone.utc).isoformat(),
             "history_15m_hours": round((result["candles"]["15m"][-1]["time"] - result["candles"]["15m"][0]["time"])/3_600_000, 2),
+            "history_15m_days_actual": round((result["candles"]["15m"][-1]["time"] - result["candles"]["15m"][0]["time"])/86_400_000, 3),
+            "history_15m_days_requested": days,
+            "history_15m_window_complete": result["candles"]["15m"][0]["time"] <= int(time.time() * 1000) - days * 86_400_000 + INTERVAL_MS["15m"],
+            "latest_15m_candle_open_utc": datetime.fromtimestamp(result["candles"]["15m"][-1]["time"]/1000, timezone.utc).isoformat(),
+            "latest_15m_candle_close_utc": datetime.fromtimestamp((result["candles"]["15m"][-1]["time"] + INTERVAL_MS["15m"])/1000, timezone.utc).isoformat(),
+            "latest_15m_candle_age_minutes": round(max(0, (int(time.time() * 1000) - result["candles"]["15m"][-1]["time"] - INTERVAL_MS["15m"])/60_000), 2),
+            "ticker_last_price": live_price,
+            "last_closed_15m_price": result["candles"]["15m"][-1]["close"],
+            "live_vs_last_closed_15m_pct": round((live_price / result["candles"]["15m"][-1]["close"] - 1) * 100, 4),
+            "price_reference_note": "Ticker = precio vivo; cierre 15m = última vela cerrada. No son observaciones simultáneas.",
             "all_required_timeframes_present": True,
         }
+        if not result["data_quality"]["history_15m_window_complete"]:
+            result["warnings"].append(
+                "El contrato no devolvió todo el histórico 15m solicitado; se informa el rango realmente disponible. "
+                "Puede tratarse de un listado reciente o de histórico limitado por Bitunix."
+            )
+        if result["data_quality"]["latest_15m_candle_age_minutes"] > 30:
+            result["warnings"].append("La última vela 15m cerrada está retrasada más de 30 minutos; verificar frescura antes de operar.")
+        if abs(result["data_quality"]["live_vs_last_closed_15m_pct"]) >= 2:
+            result["warnings"].append(
+                "El ticker en vivo difiere >=2% del último cierre 15m. Es una comparación entre momentos distintos; "
+                "usar el ticker para precio actual y velas cerradas para estructura, sin mezclarlos."
+            )
         if result["data_quality"]["history_15m_hours"] < 47:
             raise DataError("Bitunix devolvió menos de 48 horas reales de velas 15m.")
         result["status"] = "ANALYSIS_READY"
