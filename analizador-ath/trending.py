@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Discover and analyze Bitunix USDT perpetual trending candidates using public endpoints."""
-# Scanner version: 1.1.1
+# Scanner version: 1.1.2
 import argparse
 import json
 import math
@@ -90,11 +90,13 @@ def compact_result(candidate, analysis):
     cross = {tf: (trends.get(tf, {}).get("moving_average_cross") or {}) for tf in ("1d", "4h", "1h", "15m")}
     states = {tf: trends.get(tf, {}).get("state") for tf in ("1d", "4h", "1h", "15m")}
     cross_statuses = {tf: cross[tf].get("status") for tf in cross}
-    price_vs_sma20 = {
-        tf: trends.get(tf, {}).get("price_vs_sma20_pct")
-        for tf in ("1d", "4h", "1h", "15m")
-    }
     extension_guard = plan.get("extension_guard", {})
+    price_vs_sma20 = {
+        "1d": extension_guard.get("daily_price_vs_sma20_pct"),
+        "4h": extension_guard.get("four_hour_price_vs_sma20_pct"),
+        "1h": trends.get("1h", {}).get("price_vs_sma20_pct"),
+        "15m": trends.get("15m", {}).get("price_vs_sma20_pct")
+    }
     bullish_cross = any(
         cross[tf].get("status") in ("RECENT_BULLISH_CROSS", "APPROACHING_BULLISH_CROSS", "BULLISH_CROSS_ESTABLISHED")
         for tf in cross
