@@ -71,9 +71,14 @@ Consulta [REFERENCIAS_VOLUMEN.md](REFERENCIAS_VOLUMEN.md) para fuentes oficiales
 ## Investigación fundamental y de noticias
 
 - `research.py` genera un segundo informe `ath_research.json` junto al análisis técnico.
-- DEX Screener busca pares por ticker base (por ejemplo, `MAGMAUSDT` → `MAGMA`) solo para mostrar candidatos; nunca declara identidad confirmada por ticker. Cuando hay precio Bitunix, ordena candidatos por proximidad de precio y luego liquidez, y agrupa pools duplicados por red+contrato. Separa los candidatos con diferencia de precio ≤5% de las colisiones de ticker; ese umbral es solo un filtro heurístico y no demuestra identidad. Para revisar el token correcto se deben indicar `chain` y `contract` exactos.
-- DeFiLlama se consulta solo con `defillama_slug` explícito; devuelve datos del protocolo como TVL, cadenas, categoría, enlaces y auditorías si la fuente los publica.
-- CryptoPanic se consulta si está configurado el secreto `CRYPTOPANIC_AUTH_TOKEN`; de lo contrario queda como `NOT_CONFIGURED`.
+- Primero consulta el endpoint público oficial de Bitunix `trading_pairs` para confirmar que el contrato existe y obtener `base`/`quote`. Esto confirma el ticker del perpetuo, no su dirección blockchain.
+- `asset_registry.json` contiene mapeos curados solo cuando hay fuentes primarias independientes. Para MAGMA, la dirección Sui coincide entre el anuncio oficial de listado de Binance y la documentación de tokenomics del proyecto. El informe mantiene la limitación: Bitunix no publica la dirección on-chain en `trading_pairs`, por lo que el mapeo no es una atestación directa de Bitunix.
+- DEX Screener hace dos búsquedas separadas: candidatos por ticker (no verificados) y pools por contrato exacto. Para cada pool exacto informa liquidez; menos de 25.000 USD se etiqueta `LOW_LIQUIDITY`. La proximidad de precio nunca prueba identidad.
+- Para tokens Sui consulta el JSON-RPC público `suix_getCoinMetadata` y `suix_getTotalSupply`. El suministro total no equivale al circulante ni revela concentración de holders.
+- DeFiLlama se consulta con el slug curado o con uno exacto suministrado. El informe resume TVL actual y referencias de 7/30 días sin volcar toda la serie histórica. TVL no es capitalización del token.
+- Google News RSS busca noticias recientes por nombre exacto del proyecto y ticker; los titulares requieren revisión de la fuente original. CryptoPanic se añade si está configurado `CRYPTOPANIC_AUTH_TOKEN`.
+- Auditorías y documentación oficial se muestran como referencias con alcance y limitaciones; no se afirma que todos los contratos desplegados estén auditados ni que estén libres de vulnerabilidades.
+- No se infiere calendario de desbloqueos ni concentración de holders sin una fuente verificable. No se usa CoinGecko ni se requiere su API key.
 - Para activar las fuentes autenticadas, añade las claves en GitHub → Settings → Secrets and variables → Actions. Nunca pegues las claves en el código ni en el chat.
 - El workflow admite `chain`, `contract` y `defillama_slug` como entradas opcionales. No rellenarlas con datos adivinados.
 - Noticias, votos, perfiles y datos DEX no equivalen a verificación independiente del proyecto, seguridad del contrato o legitimidad del equipo. El informe conserva las fuentes y limitaciones.
