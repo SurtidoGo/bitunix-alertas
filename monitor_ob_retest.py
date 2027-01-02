@@ -114,106 +114,6 @@ def _dominancia_sesion(df, zona_horaria):
     return {"label": label, "buy": buy, "sell": sell}
 
 
-def _detectar_doble_techo_suelo(df):
-    """
-    Detecta patrones de 15m confirmados por ruptura fresca de neckline.
-    Usa pivotes confirmados (2 velas a cada lado); no alerta solo por la forma.
-    """
-    if df is None or len(df) < 35:
-        return None
-
-    n = len(df)
-    actual = df.iloc[-1]
-    anterior = df.iloc[-2]
-    atr = max(float(actual["atr"]), 1e-12)
-    cierre = float(actual["close"])
-    apertura = float(actual["open"])
-    cuerpo = abs(cierre - apertura)
-    if cuerpo < atr * 0.20:
-        return None
-    if float(actual.get("vol_ratio", 0.0)) < MIN_RVOL_CONFIRMACION:
-        return None
-
-    pivotes_high = []
-    pivotes_low = []
-    # Los dos últimos datos no pueden ser pivote confirmado: necesitan 2 velas a la derecha.
-    for i in range(2, n - 2):
-        ventana = df.iloc[i - 2:i + 3]
-        hi = float(df.iloc[i]["high"])
-        lo = float(df.iloc[i]["low"])
-        if hi >= float(ventana["high"].max()) and (window_left := df.iloc[i - 2:i]["high"].max()) < hi:
-            if hi > float(df.iloc[i + 1:i + 3]["high"].max()):
-                pivotes_high.append(i)
-        if lo <= float(ventana["low"].min()) and (window_left_low := df.iloc[i - 2:i]["low"].min()) > lo:
-            if lo < float(df.iloc[i + 1:i + 3]["low"].min()):
-                pivotes_low.append(i)
-
-    tolerancia = max(atr * 0.35, abs(cierre) * 0.0025)
-
-    # Doble techo: dos máximos similares, valle intermedio y ruptura bajista del cuello.
-    candidatos = []
-    recientes_high = [i for i in pivotes_high if n - 45 <= i <= n - 3]
-    for pos, segundo in enumerate(recientes_high):
-        for primero in reversed(recientes_high[:pos]):
-            separacion = segundo - primero
-            if separacion < 4 or separacion > 40:
-                continue
-            p1 = float(df.iloc[primero]["high"])
-            p2 = float(df.iloc[segundo]["high"])
-            if abs(p1 - p2) > tolerancia:
-                continue
-            cuello = float(df.iloc[primero + 1:segundo]["low"].min())
-            if min(p1, p2) - cuello < atr * 0.60:
-                continue
-            cruce = float(anterior["close"]) >= cuello and cierre < cuello
-            vela_bajista = cierre < apertura
-            if cruce and vela_bajista:
-                candidatos.append({
-                    "pattern": "DOBLE TECHO",
-                    "side": "SHORT",
-                    "neckline": cuello,
-                    "pivot1": int(df.iloc[primero]["time"]),
-                    "pivot2": int(df.iloc[segundo]["time"]),
-                    "price": cierre,
-                    "volume_ratio": float(actual.get("vol_ratio", 1.0)),
-                    "candle_id": str(int(actual["time"]))
-                })
-        if candidatos:
-            break
-
-    if candidatos:
-        return candidatos[-1]
-
-    # Doble suelo: dos mínimos similares, techo intermedio y ruptura alcista del cuello.
-    recientes_low = [i for i in pivotes_low if n - 45 <= i <= n - 3]
-    for pos, segundo in enumerate(recientes_low):
-        for primero in reversed(recientes_low[:pos]):
-            separacion = segundo - primero
-            if separacion < 4 or separacion > 40:
-                continue
-            p1 = float(df.iloc[primero]["low"])
-            p2 = float(df.iloc[segundo]["low"])
-            if abs(p1 - p2) > tolerancia:
-                continue
-            cuello = float(df.iloc[primero + 1:segundo]["high"].max())
-            if cuello - max(p1, p2) < atr * 0.60:
-                continue
-            cruce = float(anterior["close"]) <= cuello and cierre > cuello
-            vela_alcista = cierre > apertura
-            if cruce and vela_alcista:
-                return {
-                    "pattern": "DOBLE SUELO",
-                    "side": "LONG",
-                    "neckline": cuello,
-                    "pivot1": int(df.iloc[primero]["time"]),
-                    "pivot2": int(df.iloc[segundo]["time"]),
-                    "price": cierre,
-                    "volume_ratio": float(actual.get("vol_ratio", 1.0)),
-                    "candle_id": str(int(actual["time"]))
-                }
-    return None
-
-
 def _analizar_uno(item, obtener_velas, zona_horaria, ahora_ms):
     symbol = item["symbol"]
     try:
@@ -233,14 +133,6 @@ def _analizar_uno(item, obtener_velas, zona_horaria, ahora_ms):
         volume_ratio = float(actual.get("vol_ratio", 1.0))
 
         salida = []
-        patron = _detectar_doble_techo_suelo(m15)
-        if patron:
-            patron.update({
-                "symbol": symbol,
-                "dominance": dominancia,
-                "state_key": f"double_pattern|{symbol}|{patron['pattern']}|{patron['pivot1']}|{patron['pivot2']}"
-            })
-            salida.append({"_pattern": True, **patron})
 
         zonas = [_zona_reciente(h1, "SUPPLY"), _zona_reciente(h1, "DEMAND")]
         for zona in [z for z in zonas if z]:
@@ -311,12 +203,6 @@ def escanear_eventos(mercado, obtener_velas, estado, zona_horaria, max_workers=4
     eventos = []
 
     for c in candidatos:
-        if c.get("_pattern"):
-            key = c["state_key"]
-            if not monitor.get(key, {}).get("alert_sent"):
-                eventos.append(_evento_patron(c))
-            continue
-
         key = c["state_key"]
         reg = monitor.get(key, {})
         zone = c["zone"]
@@ -416,8 +302,6 @@ def escanear_eventos(mercado, obtener_velas, estado, zona_horaria, max_workers=4
     limite = ahora_ms - 4 * 24 * 60 * 60 * 1000
     for key in list(monitor.keys()):
         try:
-            if key.startswith("double_pattern|"):
-                continue
             created = int(key.split("|")[1].split(":")[1])
             if created < limite:
                 del monitor[key]
@@ -445,30 +329,9 @@ def _evento(c, etapa, patch):
     }
 
 
-def _evento_patron(c):
-    return {
-        "symbol": c["symbol"],
-        "side": c["side"],
-        "stage": "ALERTA",
-        "pattern": c["pattern"],
-        "zone_type": "LINEA DE CUELLO",
-        "zone_low": c["neckline"],
-        "zone_high": c["neckline"],
-        "price": c["price"],
-        "volume_ratio": c["volume_ratio"],
-        "dominance": c["dominance"],
-        "state_key": c["state_key"],
-        "state_patch": {"alert_sent": True, "confirmed_candle": c["candle_id"]},
-        "candle_id": c["candle_id"]
-    }
-
-
 def crear_mensaje_evento(e):
     color = "🟢" if e["side"] == "LONG" else "🔴"
-    if e.get("pattern"):
-        titulo = e["pattern"] + " CONFIRMADO"
-        detalle = "Ruptura confirmada de línea de cuello"
-    elif e["stage"] == "PREALERTA":
+    if e["stage"] == "PREALERTA":
         titulo = "RETESTEO DETECTADO"
         detalle = "Ruptura previa + regreso a la zona"
     else:
