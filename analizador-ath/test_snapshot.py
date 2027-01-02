@@ -40,6 +40,22 @@ class AnalyzerTests(unittest.TestCase):
         self.assertIsNotNone(result["sma20_slope_pct_5_bars"])
         self.assertIsNotNone(result["macd"]["histogram"])
 
+    def test_trend_state_exposes_recent_or_approaching_sma_cross(self):
+        flat_then_rising = [candle(i, 100, 101, 99, 100) for i in range(80)]
+        for i, close in enumerate([102, 104, 106, 108, 110], start=80):
+            flat_then_rising.append(candle(i, close-0.2, close+0.5, close-0.5, close))
+        result = ath.trend_state(flat_then_rising)
+        cross = result['moving_average_cross']
+        self.assertIn(cross['status'], ('RECENT_BULLISH_CROSS', 'BULLISH_CROSS_ESTABLISHED'))
+        self.assertEqual(cross['direction'], 'BULLISH')
+        self.assertTrue(cross['recent_cross'])
+        self.assertLessEqual(cross['bars_since_cross'], 5)
+
+    def test_moving_average_cross_reports_insufficient_history(self):
+        rows = [candle(i, 10, 11, 9, 10) for i in range(40)]
+        cross = ath.moving_average_cross_status(rows)
+        self.assertEqual(cross['status'], 'INSUFFICIENT_DATA')
+        self.assertFalse(cross['near_cross'])
     def test_structure_returns_support_and_resistance(self):
         rows = []
         prices = [10, 11, 10, 12, 10, 11, 10, 13, 11, 12, 11, 14]
