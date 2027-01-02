@@ -605,7 +605,11 @@ def main():
             for tf, cs in result["candles"].items()
         }
         trends = {tf: trend_state(result["candles"][tf]) for tf in ("15m", "1h", "4h", "1d")}
-        vol = volume_diagnostics(result["candles"]["15m"])
+        volume_by_timeframe = {
+            tf: volume_diagnostics(result["candles"][tf])
+            for tf in ("15m", "1h", "4h")
+        }
+        vol = volume_by_timeframe["15m"]
         nearest_1h_support = structures["1h"]["supports"][0] if structures["1h"]["supports"] else None
         if nearest_1h_support:
             zone_low = nearest_1h_support["zone_low"]
@@ -623,6 +627,7 @@ def main():
         result["market_structure"] = structures
         result["trend_alignment"] = trends
         result["impulse_pullback_volume"] = vol
+        result["volume_analysis_by_timeframe"] = volume_by_timeframe
         result["operational_plan"] = make_plan(structures, trends, vol)
         gap_counts = {
             tf: sum(max(0, (result["candles"][tf][i]["time"] -
