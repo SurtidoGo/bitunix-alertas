@@ -182,20 +182,29 @@ def dexscreener_contract(chain, contract, reference_price=None):
             price_num = None
         distance = abs(price_num / reference_price - 1) * 100 if price_num and reference_price and reference_price > 0 else None
         liquidity = (p.get("liquidity") or {}).get("usd")
-        try:
-            liquidity_num = float(liquidity)
-        except (TypeError, ValueError):
-            liquidity_num = None
+        liquidity_num = number_or_none(liquidity)
+        volume_24h_num = number_or_none((p.get("volume") or {}).get("h24"))
+        volume_liquidity_multiple = (
+            volume_24h_num / liquidity_num
+            if volume_24h_num is not None and liquidity_num and liquidity_num > 0 else None
+        )
         matched.append({
             "chain_id": p.get("chainId"), "dex_id": p.get("dexId"),
             "base_token": base, "quote_token": p.get("quoteToken"),
             "pair_address": p.get("pairAddress"), "price_usd": price,
             "price_distance_from_bitunix_pct": round(distance, 3) if distance is not None else None,
             "liquidity_usd": liquidity_num,
-            "volume_24h_usd": (p.get("volume") or {}).get("h24"),
+            "volume_24h_usd": volume_24h_num,
+            "volume_to_liquidity_multiple_24h": round(volume_liquidity_multiple, 3) if volume_liquidity_multiple is not None else None,
             "fdv_usd": p.get("fdv"), "market_cap_usd": p.get("marketCap"),
             "url": p.get("url"),
-            "liquidity_quality": "LOW_LIQUIDITY" if liquidity_num is not None and liquidity_num < 25000 else "NOT_ASSESSED"
+            "liquidity_quality": "LOW_LIQUIDITY" if liquidity_num is not None and liquidity_num < 25000 else "ABOVE_SCREENING_FLOOR" if liquidity_num is not None else "UNKNOWN",
+            "volume_liquidity_flag": (
+                "HIGH_REPORTED_VOLUME_RELATIVE_TO_LIQUIDITY_REVIEW"
+                if volume_liquidity_multiple is not None and volume_liquidity_multiple > 5
+                else "NO_EXTREME_RATIO_DETECTED"
+                if volume_liquidity_multiple is not None else "NOT_ASSESSED"
+            )
         })
     matched.sort(key=lambda x: float(x.get("liquidity_usd") or 0), reverse=True)
     return {
