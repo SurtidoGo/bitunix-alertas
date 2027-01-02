@@ -33,7 +33,7 @@ def base_asset_symbol(symbol):
     return value
 
 
-def dexscreener_search(symbol):
+def dexscreener_search(symbol, reference_price=None):
     requested_symbol = str(symbol or "").strip().upper()
     asset_symbol = base_asset_symbol(requested_symbol)
     url = "https://api.dexscreener.com/latest/dex/search?" + urllib.parse.urlencode({"q": asset_symbol})
@@ -46,20 +46,43 @@ def dexscreener_search(symbol):
         quote = p.get("quoteToken") or {}
         if str(base.get("symbol", "")).upper() != asset_symbol:
             continue
+        price_usd = p.get("priceUsd")
+        try:
+            price_number = float(price_usd)
+            if not (price_number > 0):
+                price_number = None
+        except (TypeError, ValueError):
+            price_number = None
+        distance_pct = (
+            abs(price_number / reference_price - 1) * 100
+            if reference_price and reference_price > 0 and price_number else None
+        )
         candidates.append({
             "chain_id": p.get("chainId"), "dex_id": p.get("dexId"),
             "base_token": base, "quote_token": quote,
-            "pair_address": p.get("pairAddress"), "price_usd": p.get("priceUsd"),
+            "pair_address": p.get("pairAddress"), "price_usd": price_usd,
+            "price_distance_from_bitunix_pct": round(distance_pct, 3) if distance_pct is not None else None,
             "liquidity_usd": (p.get("liquidity") or {}).get("usd"),
             "volume_24h_usd": (p.get("volume") or {}).get("h24"),
             "fdv_usd": p.get("fdv"), "market_cap_usd": p.get("marketCap"),
             "pair_created_at": p.get("pairCreatedAt"), "url": p.get("url")
         })
-    candidates.sort(key=lambda x: float(x.get("liquidity_usd") or 0), reverse=True)
+    if reference_price and reference_price > 0:
+        candidates.sort(key=lambda x: (
+            x["price_distance_from_bitunix_pct"] is None,
+            x["price_distance_from_bitunix_pct"] if x["price_distance_from_bitunix_pct"] is not None else float("inf"),
+            -float(x.get("liquidity_usd") or 0)
+        ))
+        ranking_method = "PRICE_PROXIMITY_HEURISTIC_NOT_IDENTITY_PROOF"
+    else:
+        candidates.sort(key=lambda x: float(x.get("liquidity_usd") or 0), reverse=True)
+        ranking_method = "LIQUIDITY_DESCENDING_NO_PRICE_REFERENCE"
     return {"identity_status": "UNVERIFIED_SYMBOL_MATCHES",
             "requested_bitunix_symbol": requested_symbol,
             "searched_base_symbol": asset_symbol,
-            "warning": "Coincidencia de ticker base; no demuestra que sea el mismo activo ni contrato que el perpetuo Bitunix.",
+            "reference_price_usd": reference_price,
+            "ranking_method": ranking_method,
+            "warning": "Coincidencia de ticker base y proximidad de precio son solo filtros de candidatos; no demuestran que sea el mismo activo ni contrato que el perpetuo Bitunix.",
             "candidate_count": len(candidates), "candidates": candidates[:12]}
 
 
@@ -96,14 +119,15 @@ def cryptopanic_news(symbol):
             for x in posts[:20]]
 
 
-def build_report(symbol, chain=None, contract=None, defillama_slug=None):
+def build_report(symbol, chain=None, contract=None, defillama_slug=None, reference_price=None):
     report = {
         "schema_version": "1.0", "symbol": symbol.upper(),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "identity_policy": "No identity, tokenomics, or project claims are assigned from ticker alone.",
+        "bitunix_reference_price_usdt": reference_price,
         "sources": {}
     }
-    report["sources"]["dexscreener_symbol_candidates"] = safe_call(lambda: dexscreener_search(symbol))
+    report["sources"]["dexscreener_symbol_candidates"] = safe_call(lambda: dexscreener_search(symbol, reference_price))
     if chain and contract:
         report["sources"]["dexscreener_contract"] = safe_call(lambda: dexscreener_contract(chain, contract))
     else:
@@ -133,11 +157,12 @@ def main():
     parser.add_argument("--chain")
     parser.add_argument("--contract")
     parser.add_argument("--defillama-slug")
+    parser.add_argument("--reference-price", type=float, help="Precio vivo Bitunix en USDT; solo para ordenar candidatos DEX por proximidad.")
     parser.add_argument("--out", default="ath_research.json")
     args = parser.parse_args()
     if bool(args.chain) != bool(args.contract):
         parser.error("--chain y --contract deben proporcionarse juntos")
-    report = build_report(args.symbol, args.chain, args.contract, args.defillama_slug)
+    report = build_report(args.symbol, args.chain, args.contract, args.defillama_slug, args.reference_price)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
     print(json.dumps({"symbol": args.symbol.upper(), "output": args.out,
