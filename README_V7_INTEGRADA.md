@@ -12,12 +12,8 @@ La rama activa de desarrollo es `v7-integrada-ob-retest`. La rama `main` conserv
 - Si el precio atraviesa la zona antes de confirmar, el seguimiento se invalida.
 - El estado persistente evita repetir avisos de la misma zona.
 
-### Reversiones por doble techo y doble suelo
-- Doble techo: dos máximos similares, separados por un valle suficiente, y ruptura bajista confirmada de la línea de cuello; genera SHORT.
-- Doble suelo: dos mínimos similares, separados por un máximo suficiente, y ruptura alcista confirmada de la línea de cuello; genera LONG.
-- Se usan pivotes confirmados con velas a ambos lados, tolerancia relativa a ATR/precio y ruptura fresca de neckline al cierre de 15m.
-- La mera formación visual del segundo máximo/mínimo no genera alerta.
-- El volumen relativo y la dominancia de sesión se muestran como contexto, no como prueba de flujo institucional ni como filtro obligatorio.
+### Señales excluidas
+- No se utilizan patrones de doble techo ni doble suelo como criterios, filtros o disparadores de alertas.
 
 ## Contexto conservado
 - Tendencias 1D, 4H y 1H; zonas OB/Supply/Demand, FVG, liquidez, EMA20, RSI, ATR, volumen y presión estimada OHLCV.
@@ -26,7 +22,7 @@ La rama activa de desarrollo es `v7-integrada-ob-retest`. La rama `main` conserv
 
 ## Automatización y pruebas
 - Workflow: `.github/workflows/scanner-v7-integrada.yml`, programado cada 10 minutos y también manual.
-- Antes de escanear compila los módulos y ejecuta pruebas sintéticas para doble techo, doble suelo y ausencia de confirmación.
+- Antes de escanear compila los módulos y ejecuta pruebas automatizadas de filtros y monitor de ruptura/retesteo.
 - Usa los secretos existentes `TELEGRAM_TOKEN` y `TELEGRAM_CHAT_ID`.
 
 ## Precauciones
@@ -77,8 +73,14 @@ Nota: estos estudios justifican qué variables merece la pena observar, no demue
 ## Refuerzo de consistencia y volumen (02-ene-2027)
 - La señal clásica exige régimen direccional confirmado en 4H y 1H: EMA20/EMA50 alineadas, cierre al lado correcto de EMA20 y pendiente EMA50 a favor. Reduce cambios LONG/SHORT causados por cruces aislados.
 - La vela cerrada de confirmación 15M debe tener volumen relativo (RVOL) mínimo de 1,20x frente a su media móvil de 20 velas. Se muestra RVOL 1H y 15M por separado.
-- Las rupturas Supply/Demand del monitor y los dobles techos/suelos requieren también RVOL 15M mínimo de 1,20x, además de cierre y cuerpo direccionales.
+- Las rupturas Supply/Demand del monitor requieren también RVOL 15M mínimo de 1,20x, además de cierre y cuerpo direccionales.
 - Una ruptura pierde vigencia si no retestea en 8 velas 15M; tras el primer retesteo no confirmado, se espera como máximo 4 velas 15M adicionales. Los setups vencidos no generan alertas tardías.
 - Los eventos bloqueados por cooldown, régimen 4H o libro de órdenes no se marcan como enviados; permanecen pendientes mientras el setup siga vigente.
 - Antes de escanear se validan el token de Telegram y el acceso al chat con getMe/getChat, sin enviar mensajes de prueba. Los errores de Telegram se registran sin imprimir la URL que contiene el token.
 - Estos umbrales son filtros heurísticos, no un edge demostrado. El RVOL de velas OHLCV no es CVD/Delta ni identifica flujo institucional. Debe medirse el resultado fuera de muestra con comisiones y deslizamiento.
+
+
+## Exclusión de patrones (02-ene-2027)
+- Se eliminó por completo la detección y emisión de dobles techos y dobles suelos.
+- No suman puntuación, no generan LONG/SHORT y no actúan como confirmación secundaria.
+- Se mantienen los filtros direccionales, ruptura + retesteo + confirmación, volumen relativo y zonas Supply/Demand.
