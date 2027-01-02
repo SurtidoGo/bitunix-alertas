@@ -302,6 +302,10 @@ def escanear_eventos(mercado, obtener_velas, estado, zona_horaria, max_workers=4
     limite = ahora_ms - 4 * 24 * 60 * 60 * 1000
     for key in list(monitor.keys()):
         try:
+            # Eliminar registros históricos del detector retirado.
+            if key.startswith("double_pattern|"):
+                del monitor[key]
+                continue
             created = int(key.split("|")[1].split(":")[1])
             if created < limite:
                 del monitor[key]
