@@ -561,6 +561,127 @@ def make_plan(structures, trends, vol, vol_1h=None):
         plan["reason"] = "Hay zona de soporte, pero falta evidencia conjunta de retest defendido, recuperación compradora y/o volumen de retroceso contraído."
     return plan
 
+
+def aggregate_trade_flow(trades, sample_seconds):
+    buy_quote = 0.0
+    sell_quote = 0.0
+    valid = []
+    for trade in trades:
+        try:
+            price = float(trade.get("p"))
+            quantity = float(trade.get("v"))
+            side = str(trade.get("s", "")).lower()
+            if not (math.isfinite(price) and math.isfinite(quantity) and price > 0 and quantity > 0):
+                continue
+            if side not in ("buy", "sell"):
+                continue
+            quote_amount = price * quantity
+            if side == "buy":
+                buy_quote += quote_amount
+            else:
+                sell_quote += quote_amount
+            valid.append(trade)
+        except (AttributeError, TypeError, ValueError):
+            continue
+    total = buy_quote + sell_quote
+    delta = buy_quote - sell_quote
+    delta_pct = delta / total * 100 if total else None
+    count = len(valid)
+    if count >= 20:
+        state = "BUY_SIDE_DOMINANT" if delta_pct >= 10 else "SELL_SIDE_DOMINANT" if delta_pct <= -10 else "BALANCED"
+        status = "OK"
+    elif count:
+        state = "LOW_SAMPLE"
+        status = "LOW_SAMPLE"
+    else:
+        state = "NO_TRADES_IN_SAMPLE"
+        status = "NO_TRADES"
+    return {
+        "status": status,
+        "venue": "Bitunix Futures",
+        "channel": "public trade",
+        "sample_seconds_requested": sample_seconds,
+        "trade_count": count,
+        "buy_side_quote_volume": round(buy_quote, 6),
+        "sell_side_quote_volume": round(sell_quote, 6),
+        "net_side_delta_quote": round(delta, 6),
+        "net_side_delta_pct": round(delta_pct, 3) if delta_pct is not None else None,
+        "buy_side_share_pct": round(buy_quote / total * 100, 3) if total else None,
+        "side_balance": state,
+        "first_trade_time": valid[0].get("t") if valid else None,
+        "last_trade_time": valid[-1].get("t") if valid else None,
+        "interpretation": (
+            "Muestra corta con menos de 20 operaciones; no inferir presión dominante."
+            if count < 20 else
+            "Predominó el lado buy en esta muestra local de Bitunix."
+            if state == "BUY_SIDE_DOMINANT" else
+            "Predominó el lado sell en esta muestra local de Bitunix."
+            if state == "SELL_SIDE_DOMINANT" else
+            "Flujo buy/sell relativamente equilibrado en esta muestra local."
+        ),
+        "limitations": [
+            "Es una muestra en directo de Bitunix, no histórico ni flujo agregado de todos los exchanges.",
+            "El campo side se conserva como lado reportado por Bitunix; no se afirma que represente por sí solo todo el flujo agresor del mercado.",
+            "No es CVD histórico y no debe usarse como señal autónoma de entrada."
+        ]
+    }
+
+
+def capture_public_trade_flow(symbol, duration_seconds=12):
+    """Best-effort public trade stream snapshot; failure never invalidates OHLCV analysis."""
+    try:
+        import websocket
+    except ImportError:
+        return {"status": "UNAVAILABLE", "reason": "Falta la dependencia websocket-client."}
+    trades = []
+    ws = None
+    started = time.monotonic()
+    try:
+        ws = websocket.create_connection(
+            "wss://fapi.bitunix.com/public/", timeout=4, enable_multithread=True
+        )
+        ws.send(json.dumps({
+            "op": "subscribe",
+            "args": [{"symbol": symbol, "ch": "trade"}]
+        }))
+        deadline = time.monotonic() + duration_seconds
+        while time.monotonic() < deadline:
+            ws.settimeout(min(1.0, max(0.2, deadline - time.monotonic())))
+            try:
+                raw = ws.recv()
+            except websocket.WebSocketTimeoutException:
+                continue
+            if not raw:
+                continue
+            try:
+                message = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if message.get("ch") != "trade" or message.get("symbol") != symbol:
+                continue
+            payload = message.get("data", [])
+            if isinstance(payload, dict):
+                payload = [payload]
+            if isinstance(payload, list):
+                trades.extend(x for x in payload if isinstance(x, dict))
+    except Exception as exc:
+        return {
+            "status": "UNAVAILABLE",
+            "reason": f"No se pudo completar la muestra pública de operaciones: {type(exc).__name__}: {exc}",
+            "venue": "Bitunix Futures",
+            "channel": "public trade",
+            "sample_seconds_requested": duration_seconds,
+        }
+    finally:
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+    result = aggregate_trade_flow(trades, duration_seconds)
+    result["sample_seconds_elapsed"] = round(time.monotonic() - started, 2)
+    return result
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--symbol", required=True)
@@ -599,6 +720,7 @@ def main():
         if not math.isfinite(live_price) or live_price <= 0:
             raise DataError("Ticker Bitunix sin lastPrice/markPrice válido.")
         result["ticker_snapshot_at"] = datetime.fromtimestamp(ticker_snapshot_ms / 1000, timezone.utc).isoformat()
+        result["trade_flow_snapshot"] = capture_public_trade_flow(symbol, duration_seconds=12)
         result["candles"] = {}
         history_days = {"15m": days, "1h": days, "4h": max(days, 14), "1d": max(days, 60)}
         result["history_days_by_interval"] = history_days
