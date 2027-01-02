@@ -11,7 +11,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 BASE_URL = "https://fapi.bitunix.com"
-UA = "SurtidoGo-ATH-Analyzer/2.0"
+UA = "SurtidoGo-ATH-Analyzer/3.0"
 INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
 LIMIT = 200
 
@@ -41,7 +41,7 @@ def fetch_klines(symbol, interval, days):
     cutoff = now_ms - days * 86_400_000
     end = (now_ms // step) * step
     rows = {}
-    max_pages = math.ceil(wanted / LIMIT) + 10
+    max_pages = min(3000, wanted + 10)
 
     for _ in range(max_pages):
         remaining = wanted - len(rows)
@@ -58,13 +58,21 @@ def fetch_klines(symbol, interval, days):
         parsed = []
         for item in data:
             try:
-                parsed.append({
+                candle = {
                     "time": int(item["time"]),
                     "open": float(item["open"]), "high": float(item["high"]),
                     "low": float(item["low"]), "close": float(item["close"]),
                     "base_volume": float(item.get("baseVol", 0) or 0),
                     "quote_volume": float(item.get("quoteVol", 0) or 0),
-                })
+                }
+                prices = [candle[k] for k in ("open", "high", "low", "close")]
+                if (not all(math.isfinite(x) and x > 0 for x in prices) or
+                    not math.isfinite(candle["base_volume"]) or candle["base_volume"] < 0 or
+                    not math.isfinite(candle["quote_volume"]) or candle["quote_volume"] < 0 or
+                    candle["high"] < max(candle["open"], candle["close"], candle["low"]) or
+                    candle["low"] > min(candle["open"], candle["close"], candle["high"])):
+                    continue
+                parsed.append(candle)
             except (KeyError, TypeError, ValueError):
                 continue
         if not parsed:
@@ -560,7 +568,8 @@ def main():
         raise SystemExit("Usa un contrato perpetuo USDT, por ejemplo MAGMAUSDT.")
     days = max(2, min(args.days, 30))
     result = {
-        "schema_version": "2.0",
+        "schema_version": "3.0",
+        "analysis_model": "ATH_VOLUME_STRUCTURE_3.0",
         "requested_symbol": symbol,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "exchange": "Bitunix USDT perpetual",
@@ -615,14 +624,24 @@ def main():
         result["trend_alignment"] = trends
         result["impulse_pullback_volume"] = vol
         result["operational_plan"] = make_plan(structures, trends, vol)
+        gap_counts = {
+            tf: sum(max(0, (result["candles"][tf][i]["time"] -
+                            result["candles"][tf][i-1]["time"]) // INTERVAL_MS[tf] - 1)
+                   for i in range(1, len(result["candles"][tf])))
+            for tf in result["candles"]
+        }
         result["data_quality"] = {
             "candles_by_interval": {tf: len(cs) for tf, cs in result["candles"].items()},
+            "missing_interval_count": gap_counts,
             "oldest_15m_utc": datetime.fromtimestamp(result["candles"]["15m"][0]["time"]/1000, timezone.utc).isoformat(),
             "newest_15m_utc": datetime.fromtimestamp(result["candles"]["15m"][-1]["time"]/1000, timezone.utc).isoformat(),
             "history_15m_hours": round((result["candles"]["15m"][-1]["time"] - result["candles"]["15m"][0]["time"])/3_600_000, 2),
             "history_15m_days_actual": round((result["candles"]["15m"][-1]["time"] - result["candles"]["15m"][0]["time"])/86_400_000, 3),
             "history_15m_days_requested": days,
-            "history_15m_window_complete": result["candles"]["15m"][0]["time"] <= int(time.time() * 1000) - days * 86_400_000 + INTERVAL_MS["15m"],
+            "history_15m_window_complete": (
+                result["candles"]["15m"][0]["time"] <= int(time.time() * 1000) - days * 86_400_000 + INTERVAL_MS["15m"]
+                and gap_counts["15m"] == 0
+            ),
             "latest_15m_candle_open_utc": datetime.fromtimestamp(result["candles"]["15m"][-1]["time"]/1000, timezone.utc).isoformat(),
             "latest_15m_candle_close_utc": datetime.fromtimestamp((result["candles"]["15m"][-1]["time"] + INTERVAL_MS["15m"])/1000, timezone.utc).isoformat(),
             "latest_15m_candle_age_minutes": round(max(0, (int(time.time() * 1000) - result["candles"]["15m"][-1]["time"] - INTERVAL_MS["15m"])/60_000), 2),
