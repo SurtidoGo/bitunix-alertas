@@ -698,7 +698,7 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None):
             "No aceptar presión vendedora dominante en los proxies de volumen 1H o 4H.",
             "Para ruptura: exigir cierre por encima de resistencia con volumen relativo; preferir retest y confirmación, no perseguir la vela.",
             "Exigir estructura y MACD 1D/4H alineados; el MACD no es una señal autónoma.",
-            "La extensión moderada (>15% sobre SMA20 diaria o >8% sobre SMA20 4H) es advertencia, no bloqueo automático; solo bloquear extensión severa (>25% diaria o >15% 4H), y aun así esperar retroceso.");
+            "La extensión moderada (>15% sobre SMA20 diaria o >8% sobre SMA20 4H) es advertencia, no bloqueo automático; solo bloquear extensión severa (>25% diaria o >15% 4H), y aun así esperar retroceso.",
             "Evitar LONG si funding positivo supera 0.1% por liquidación: indica coste/crowding alto; revisar antes de mantener durante el settlement.",
             "No entrar si 1D/4H pierden alineación, la zona se invalida o el precio queda extendido."
         ],
