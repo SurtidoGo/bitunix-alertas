@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -58,32 +57,6 @@ def dexscreener_contract(chain, contract):
             "pairs": pairs[:20] if isinstance(pairs, list) else []}
 
 
-def coingecko_coin(coin_id):
-    key = os.getenv("COINGECKO_DEMO_API_KEY", "").strip()
-    if not key:
-        return {"status": "NOT_CONFIGURED", "note": "CoinGecko requiere API key incluso en Demo; configura COINGECKO_DEMO_API_KEY como GitHub Secret."}
-    url = "https://api.coingecko.com/api/v3/coins/" + urllib.parse.quote(coin_id, safe="")
-    headers = {"x-cg-demo-api-key": key}
-    data = request_json(url, headers)
-    market = data.get("market_data") or {}
-    return {
-        "id": data.get("id"), "name": data.get("name"), "symbol": data.get("symbol"),
-        "description": (data.get("description") or {}).get("en", "")[:2500],
-        "homepage": (data.get("links") or {}).get("homepage", [])[:3],
-        "blockchain_site": (data.get("links") or {}).get("blockchain_site", [])[:5],
-        "official_twitter": (data.get("links") or {}).get("twitter_screen_name"),
-        "categories": data.get("categories", [])[:20],
-        "genesis_date": data.get("genesis_date"),
-        "market_cap_usd": (market.get("market_cap") or {}).get("usd"),
-        "fully_diluted_valuation_usd": (market.get("fully_diluted_valuation") or {}).get("usd"),
-        "circulating_supply": market.get("circulating_supply"),
-        "total_supply": market.get("total_supply"), "max_supply": market.get("max_supply"),
-        "ath_usd": (market.get("ath") or {}).get("usd"),
-        "ath_change_pct": (market.get("ath_change_percentage") or {}).get("usd"),
-        "market_data_source": "CoinGecko"
-    }
-
-
 def defillama_protocol(slug):
     url = "https://api.llama.fi/protocol/" + urllib.parse.quote(slug, safe="")
     data = request_json(url)
@@ -110,7 +83,7 @@ def cryptopanic_news(symbol):
             for x in posts[:20]]
 
 
-def build_report(symbol, chain=None, contract=None, coingecko_id=None, defillama_slug=None):
+def build_report(symbol, chain=None, contract=None, defillama_slug=None):
     report = {
         "schema_version": "1.0", "symbol": symbol.upper(),
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -122,10 +95,6 @@ def build_report(symbol, chain=None, contract=None, coingecko_id=None, defillama
         report["sources"]["dexscreener_contract"] = safe_call(lambda: dexscreener_contract(chain, contract))
     else:
         report["sources"]["dexscreener_contract"] = {"status": "NOT_CONFIGURED", "note": "Falta chain + contract exactos."}
-    if coingecko_id:
-        report["sources"]["coingecko"] = safe_call(lambda: coingecko_coin(coingecko_id))
-    else:
-        report["sources"]["coingecko"] = {"status": "NOT_CONFIGURED", "note": "Falta CoinGecko ID validado; no resolver automáticamente por símbolo."}
     if defillama_slug:
         report["sources"]["defillama"] = safe_call(lambda: defillama_protocol(defillama_slug))
     else:
@@ -150,13 +119,12 @@ def main():
     parser.add_argument("--symbol", required=True)
     parser.add_argument("--chain")
     parser.add_argument("--contract")
-    parser.add_argument("--coingecko-id")
     parser.add_argument("--defillama-slug")
     parser.add_argument("--out", default="ath_research.json")
     args = parser.parse_args()
     if bool(args.chain) != bool(args.contract):
         parser.error("--chain y --contract deben proporcionarse juntos")
-    report = build_report(args.symbol, args.chain, args.contract, args.coingecko_id, args.defillama_slug)
+    report = build_report(args.symbol, args.chain, args.contract, args.defillama_slug)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
     print(json.dumps({"symbol": args.symbol.upper(), "output": args.out,
