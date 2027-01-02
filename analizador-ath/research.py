@@ -175,7 +175,9 @@ def dexscreener_contract(chain, contract, reference_price=None):
     for p in pairs:
         base = p.get("baseToken") or {}
         address = str(base.get("address") or "").strip().lower()
-        if address and address != normalized:
+        # Reject malformed rows that omit the base-token address; the row
+        # cannot be verified as belonging to the requested exact contract.
+        if not address or address != normalized:
             continue
         price = p.get("priceUsd")
         try:
