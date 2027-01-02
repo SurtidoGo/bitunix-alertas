@@ -22,10 +22,10 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["identity_status"], "UNVERIFIED_SYMBOL_MATCHES")
         self.assertEqual(result["candidate_count"], 1)
 
-    def test_coingecko_requires_explicit_id_and_secret(self):
+    def test_optional_sources_report_missing_configuration(self):
         with patch.dict(research.os.environ, {}, clear=True):
             report = research.build_report("MAGMA")
-        self.assertEqual(report["sources"]["coingecko"]["status"], "NOT_CONFIGURED")
+        self.assertNotIn("coingecko", report["sources"])
         self.assertEqual(report["sources"]["defillama"]["status"], "NOT_CONFIGURED")
         self.assertEqual(report["sources"]["cryptopanic_news"]["status"], "NOT_CONFIGURED")
 
