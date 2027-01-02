@@ -71,3 +71,19 @@ Los parámetros iniciales del código son filtros transparentes y revisables, no
 6. Evitar fuga de información: usar solo velas cerradas y datos disponibles en el momento de la señal.
 
 **Conclusión:** el volumen es contexto y evidencia de participación. La señal solo se considera candidata cuando precio, estructura, volumen relativo, cierre de vela y retest están de acuerdo; incluso entonces sigue siendo incierta.
+
+## 6. Flujo público de operaciones de Bitunix
+
+**Bitunix — Public WebSocket Trade Channel**  
+https://www.bitunix.com/api-docs/futures/websocket/public/Trade%20Channel.html
+
+- El canal público `trade` transmite operaciones ejecutadas con precio (`p`), cantidad base (`v`), lado reportado (`s: buy/sell`) y tiempo.
+- El analizador suma el notional aproximado (`p × v`) por lado en una muestra corta de 12 segundos.
+- Se denomina desequilibrio de lado reportado de la muestra; la documentación describe `s` como filled side, pero no basta para afirmar que esa muestra sea CVD histórico ni que represente el flujo agresor de todo el mercado.
+- El WebSocket es un flujo en tiempo real; no rellena velas históricas ni sustituye el análisis OHLCV.
+- La muestra es local a Bitunix, breve, susceptible a ruido y se descarta como evidencia dominante si contiene menos de 20 operaciones.
+
+**Bitunix — WebSocket connection and public interface**  
+https://www.bitunix.com/api-docs/futures/websocket/prepare/WebSocket.html
+
+La documentación identifica el dominio público `wss://fapi.bitunix.com/public/` y confirma que los canales públicos de datos no requieren autenticación. El módulo solo se suscribe al canal público de operaciones; no usa endpoints privados ni credenciales.
