@@ -289,6 +289,44 @@ def defillama_protocol(slug):
     }
 
 
+def build_valuation_context(dex_source, defillama_source):
+    if dex_source.get("status") != "OK" or defillama_source.get("status") != "OK":
+        return {"status": "UNAVAILABLE"}
+    pairs = (dex_source.get("data") or {}).get("pairs") or []
+    tvl = number_or_none((defillama_source.get("data") or {}).get("current_tvl_usd"))
+    if not pairs or not tvl or tvl <= 0:
+        return {"status": "INSUFFICIENT_DATA"}
+    pool = max(pairs, key=lambda x: number_or_none(x.get("liquidity_usd")) or 0)
+    market_cap = number_or_none(pool.get("market_cap_usd"))
+    fdv = number_or_none(pool.get("fdv_usd"))
+    return {
+        "status": "OK",
+        "reference_pool": pool.get("url"),
+        "dex_reported_market_cap_usd": market_cap,
+        "dex_reported_fdv_usd": fdv,
+        "defillama_protocol_tvl_usd": tvl,
+        "market_cap_to_protocol_tvl_multiple": round(market_cap / tvl, 2) if market_cap is not None else None,
+        "fdv_to_protocol_tvl_multiple": round(fdv / tvl, 2) if fdv is not None else None,
+        "interpretation": "Contexto comparativo no estandarizado: capitalización/FDV del token y TVL del protocolo miden cosas distintas; no es por sí solo una señal de sobrevaloración ni una recomendación."
+    }
+
+
+def extract_news_risk_flags(news_source):
+    if news_source.get("status") != "OK":
+        return {"status": "NEWS_UNAVAILABLE", "unlock_mentions": [], "security_or_manipulation_mentions": []}
+    items = (news_source.get("data") or {}).get("items") or []
+    unlock_terms = ("unlock", "vesting", "token release", "tokenomics")
+    risk_terms = ("exploit", "hack", "manipulation", "vulnerability", "security incident")
+    unlocks = [x for x in items if any(term in (x.get("title") or "").lower() for term in unlock_terms)]
+    risks = [x for x in items if any(term in (x.get("title") or "").lower() for term in risk_terms)]
+    return {
+        "status": "MENTIONS_FOUND_REQUIRES_PRIMARY_SOURCE_CHECK" if unlocks or risks else "NO_MATCHING_RECENT_HEADLINES_FOUND_NOT_PROOF_OF_ABSENCE",
+        "unlock_mentions": unlocks[:10],
+        "security_or_manipulation_mentions": risks[:10],
+        "note": "Titulares agregados; confirmar fechas, cantidades y hechos en documentos o canales primarios antes de atribuirles impacto."
+    }
+
+
 def compare_supply_to_project_max(total_supply, max_supply):
     if total_supply is None or max_supply is None or float(max_supply) <= 0:
         return {"status": "NOT_COMPARABLE"}
@@ -416,6 +454,10 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
         }
     project_claims = registry.get("project_tokenomics_claims", {}) if registry_mapping_matches else {}
     report["project_tokenomics_claims"] = project_claims
+    report["valuation_context"] = build_valuation_context(
+        report["sources"]["dexscreener_exact_contract_pools"], report["sources"]["defillama"]
+    )
+    report["news_risk_flags"] = extract_news_risk_flags(report["sources"]["google_news_rss"])
     sui_result = report["sources"]["sui_coin_metadata"]
     if sui_result.get("status") == "OK" and project_claims.get("max_supply_tokens"):
         report["onchain_supply_check"] = compare_supply_to_project_max(
