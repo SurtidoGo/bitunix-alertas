@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Discover and analyze Bitunix USDT perpetual trending candidates using public endpoints."""
-# Scanner version: 1.4.0
+# Scanner version: 1.4.1
 import argparse
 import json
 import math
@@ -328,7 +328,22 @@ def main():
         item["setup_quality_factors"] = quality["factors"]
     ready_results = [x for x in results if x.get("analysis_status") in ("ANALYSIS_READY", "ANALYSIS_READY_WITH_GAPS")]
     failed_results = [x for x in results if x not in ready_results]
+    # A candidate with missing recent candles can remain visible for context,
+    # but it must never displace a fully continuous candidate in the selected
+    # Top 20. If fewer than 20 continuous candidates exist, fill only with
+    # gap-affected WAIT/context entries and mark them explicitly.
+    for item in ready_results:
+        recent = item.get("data_quality", {}).get("recent_missing_interval_count", {})
+        gaps = sum(int(v or 0) for v in recent.values())
+        item["recent_data_gap_count"] = gaps
+        item["data_continuity"] = "CONTINUOUS" if gaps == 0 else "GAPS_PRESENT"
+        if gaps:
+            item["setup_quality_score"] = max(0, item["setup_quality_score"] - min(25, gaps * 8))
+            item["setup_quality_factors"].append(
+                f"Penalización adicional por continuidad reciente: {gaps} huecos"
+            )
     ready_results.sort(key=lambda x: (
+        x.get("data_continuity") != "CONTINUOUS",
         -x.get("setup_quality_score", 0),
         x.get("extension_state") == "SEVERE",
         -x.get("score", 0)
@@ -352,11 +367,12 @@ def main():
             "eligible_open_usdt_crypto_contracts_above_min_volume": exchange_count,
             "liquid_universe_considered": liquid_count,
             "requested_top": args.limit,
+            "candidate_pool_target": candidate_pool,
             "candidate_pool_analyzed": len(results),
             "analyzed": len(results),
             "selected_after_quality_ranking": len(selected_results),
             "screened_out_after_quality_ranking": len(screened_out),
-            "ranking_method": "First select positive 24h momentum with minimum liquidity, analyze up to 2x the requested count, then rank by multi-timeframe trend/MACD, LONG pullback volume contraction, breakout-retest, extension and recent data continuity. Heuristic watchlist score, not probability.",
+            "ranking_method": "First select positive 24h momentum with minimum liquidity, analyze up to 2x the requested count, then prioritize continuous recent candles before ranking by multi-timeframe trend/MACD, LONG pullback volume contraction, breakout-retest and extension. Heuristic watchlist score, not probability.",
             "positive_momentum_in_analyzed_pool": sum(1 for x in results if x.get("long_momentum_eligible")),
             "negative_or_flat_fallbacks": 0,
             "requested_liquid_universe": args.universe,
