@@ -1,16 +1,32 @@
 #!/usr/bin/env python3
-"""Optional fundamental/on-chain/news research. Never identifies a token by ticker alone."""
+"""Bitunix-first project research. Identity is evidence-based; ticker matches are never proof."""
 import argparse
 import json
 import os
+import pathlib
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone, timedelta
+
+BITUNIX_BASE = "https://fapi.bitunix.com"
+SUI_RPC = os.getenv("SUI_RPC_URL", "https://fullnode.mainnet.sui.io:443")
+REGISTRY_PATH = pathlib.Path(__file__).with_name("asset_registry.json")
 
 
 def request_json(url, headers=None, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "SurtidoGo-ATH-Research/1.0", **(headers or {})})
+    req = urllib.request.Request(url, headers={"User-Agent": "SurtidoGo-ATH-Research/2.0", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def post_json(url, payload, timeout=15):
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=body,
+        headers={"User-Agent": "SurtidoGo-ATH-Research/2.0", "Content-Type": "application/json"}
+    )
     with urllib.request.urlopen(req, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
@@ -25,12 +41,46 @@ def safe_call(fn):
 
 
 def base_asset_symbol(symbol):
-    """Convert a Bitunix quote-settled contract (e.g. MAGMAUSDT) to its base ticker."""
     value = str(symbol or "").strip().upper().replace("/", "").replace("-", "")
     for quote in ("USDT", "USDC", "BUSD", "FDUSD", "TUSD", "USD"):
         if value.endswith(quote) and len(value) > len(quote):
             return value[:-len(quote)]
     return value
+
+
+def load_registry():
+    try:
+        with open(REGISTRY_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def registry_asset(symbol):
+    return load_registry().get(base_asset_symbol(symbol), None)
+
+
+def bitunix_market_metadata(symbol):
+    url = BITUNIX_BASE + "/api/v1/futures/market/trading_pairs?" + urllib.parse.urlencode({"symbols": symbol.upper()})
+    payload = request_json(url)
+    if str(payload.get("code")) != "0":
+        raise ValueError("BITUNIX_API_ERROR")
+    rows = payload.get("data") or []
+    row = next((x for x in rows if str(x.get("symbol", "")).upper() == symbol.upper()), None)
+    if not row:
+        raise ValueError("BITUNIX_SYMBOL_NOT_FOUND")
+    return {
+        "exchange": "Bitunix Futures",
+        "symbol": row.get("symbol"),
+        "base": row.get("base"),
+        "quote": row.get("quote"),
+        "symbol_status": row.get("symbolStatus"),
+        "launch_time_ms": row.get("launchTime"),
+        "max_leverage": row.get("maxLeverage"),
+        "min_leverage": row.get("minLeverage"),
+        "source": "Bitunix official public trading_pairs API",
+        "identity_scope": "Confirms listed contract base/quote, not the blockchain token contract."
+    }
 
 
 def dexscreener_search(symbol, reference_price=None):
@@ -39,7 +89,6 @@ def dexscreener_search(symbol, reference_price=None):
     url = "https://api.dexscreener.com/latest/dex/search?" + urllib.parse.urlencode({"q": asset_symbol})
     payload = request_json(url)
     pairs = payload.get("pairs") or []
-    # Symbol search is candidate discovery only; never claim identity from ticker match.
     candidates = []
     for p in pairs:
         base = p.get("baseToken") or {}
@@ -53,10 +102,7 @@ def dexscreener_search(symbol, reference_price=None):
                 price_number = None
         except (TypeError, ValueError):
             price_number = None
-        distance_pct = (
-            abs(price_number / reference_price - 1) * 100
-            if reference_price and reference_price > 0 and price_number else None
-        )
+        distance_pct = abs(price_number / reference_price - 1) * 100 if reference_price and reference_price > 0 and price_number else None
         candidates.append({
             "chain_id": p.get("chainId"), "dex_id": p.get("dexId"),
             "base_token": base, "quote_token": quote,
@@ -68,73 +114,178 @@ def dexscreener_search(symbol, reference_price=None):
             "pair_created_at": p.get("pairCreatedAt"), "url": p.get("url")
         })
     pair_candidate_count = len(candidates)
-    # A token may have many pools. Keep one best representative per chain+contract
-    # so a single asset cannot occupy the whole shortlist with duplicate pairs.
     unique = {}
     for candidate in candidates:
         token_address = str((candidate.get("base_token") or {}).get("address") or "").strip().lower()
-        key = (str(candidate.get("chain_id") or "").lower(), token_address)
-        if not token_address:
-            key = (str(candidate.get("chain_id") or "").lower(), str(candidate.get("pair_address") or ""))
+        key = (str(candidate.get("chain_id") or "").lower(), token_address or str(candidate.get("pair_address") or ""))
         current = unique.get(key)
         def rank(item):
             distance = item.get("price_distance_from_bitunix_pct")
-            return (
-                distance is None,
-                distance if distance is not None else float("inf"),
-                -float(item.get("liquidity_usd") or 0)
-            )
+            try:
+                liquidity = float(item.get("liquidity_usd") or 0)
+            except (TypeError, ValueError):
+                liquidity = 0
+            return (distance is None, distance if distance is not None else float("inf"), -liquidity)
         if current is None or rank(candidate) < rank(current):
             unique[key] = candidate
     candidates = list(unique.values())
     if reference_price and reference_price > 0:
-        candidates.sort(key=lambda x: (
-            x["price_distance_from_bitunix_pct"] is None,
-            x["price_distance_from_bitunix_pct"] if x["price_distance_from_bitunix_pct"] is not None else float("inf"),
-            -float(x.get("liquidity_usd") or 0)
-        ))
+        candidates.sort(key=lambda x: (x["price_distance_from_bitunix_pct"] is None,
+                                       x["price_distance_from_bitunix_pct"] if x["price_distance_from_bitunix_pct"] is not None else float("inf"),
+                                       -float(x.get("liquidity_usd") or 0)))
         ranking_method = "PRICE_PROXIMITY_HEURISTIC_NOT_IDENTITY_PROOF"
     else:
         candidates.sort(key=lambda x: float(x.get("liquidity_usd") or 0), reverse=True)
         ranking_method = "LIQUIDITY_DESCENDING_NO_PRICE_REFERENCE"
-    price_compatible = [
-        item for item in candidates
-        if item.get("price_distance_from_bitunix_pct") is not None
-        and item["price_distance_from_bitunix_pct"] <= 5.0
-    ]
-    return {"identity_status": "UNVERIFIED_SYMBOL_MATCHES",
-            "requested_bitunix_symbol": requested_symbol,
-            "searched_base_symbol": asset_symbol,
-            "reference_price_usd": reference_price,
-            "ranking_method": ranking_method,
-            "price_compatibility_threshold_pct": 5.0 if reference_price else None,
-            "price_compatible_candidate_count": len(price_compatible),
-            "price_compatible_candidates": price_compatible[:5],
-            "warning": "Coincidencia de ticker base y proximidad de precio son solo filtros de candidatos; no demuestran que sea el mismo activo ni contrato que el perpetuo Bitunix.",
-            "pair_candidate_count": pair_candidate_count,
-            "unique_token_candidate_count": len(candidates),
-            "ticker_collision_count": max(0, len(candidates) - len(price_compatible)) if reference_price else None,
-            "candidate_count": len(candidates), "candidates": candidates[:12]}
+    compatible = [x for x in candidates if x.get("price_distance_from_bitunix_pct") is not None and x["price_distance_from_bitunix_pct"] <= 5.0]
+    return {
+        "identity_status": "UNVERIFIED_SYMBOL_MATCHES",
+        "requested_bitunix_symbol": requested_symbol,
+        "searched_base_symbol": asset_symbol,
+        "reference_price_usd": reference_price,
+        "ranking_method": ranking_method,
+        "price_compatibility_threshold_pct": 5.0 if reference_price else None,
+        "price_compatible_candidate_count": len(compatible),
+        "price_compatible_candidates": compatible[:5],
+        "warning": "Ticker y proximidad de precio solo descubren candidatos; no demuestran identidad ni contrato.",
+        "pair_candidate_count": pair_candidate_count,
+        "unique_token_candidate_count": len(candidates),
+        "ticker_collision_count": max(0, len(candidates) - len(compatible)) if reference_price else None,
+        "candidate_count": len(candidates), "candidates": candidates[:12]
+    }
 
 
-def dexscreener_contract(chain, contract):
+def dexscreener_contract(chain, contract, reference_price=None):
     url = "https://api.dexscreener.com/token-pairs/v1/" + urllib.parse.quote(chain, safe="") + "/" + urllib.parse.quote(contract, safe="")
     pairs = request_json(url)
-    return {"identity_status": "CONTRACT_LOOKUP", "chain": chain, "contract": contract,
-            "pairs": pairs[:20] if isinstance(pairs, list) else []}
+    if not isinstance(pairs, list):
+        raise ValueError("DEXSCREENER_INVALID_RESPONSE")
+    normalized = contract.strip().lower()
+    matched = []
+    for p in pairs:
+        base = p.get("baseToken") or {}
+        address = str(base.get("address") or "").strip().lower()
+        if address and address != normalized:
+            continue
+        price = p.get("priceUsd")
+        try:
+            price_num = float(price)
+        except (TypeError, ValueError):
+            price_num = None
+        distance = abs(price_num / reference_price - 1) * 100 if price_num and reference_price and reference_price > 0 else None
+        liquidity = (p.get("liquidity") or {}).get("usd")
+        try:
+            liquidity_num = float(liquidity)
+        except (TypeError, ValueError):
+            liquidity_num = None
+        matched.append({
+            "chain_id": p.get("chainId"), "dex_id": p.get("dexId"),
+            "base_token": base, "quote_token": p.get("quoteToken"),
+            "pair_address": p.get("pairAddress"), "price_usd": price,
+            "price_distance_from_bitunix_pct": round(distance, 3) if distance is not None else None,
+            "liquidity_usd": liquidity_num,
+            "volume_24h_usd": (p.get("volume") or {}).get("h24"),
+            "fdv_usd": p.get("fdv"), "market_cap_usd": p.get("marketCap"),
+            "url": p.get("url"),
+            "liquidity_quality": "LOW_LIQUIDITY" if liquidity_num is not None and liquidity_num < 25000 else "NOT_ASSESSED"
+        })
+    matched.sort(key=lambda x: float(x.get("liquidity_usd") or 0), reverse=True)
+    return {
+        "identity_status": "EXACT_CONTRACT_QUERY_MATCH",
+        "chain": chain, "contract": contract,
+        "pair_count": len(matched), "pairs": matched[:20],
+        "warning": "El endpoint consulta el contrato exacto; la liquidez de cada pool debe evaluarse por separado."
+    }
+
+
+def sui_coin_metadata(coin_type):
+    metadata = post_json(SUI_RPC, {
+        "jsonrpc": "2.0", "id": 1, "method": "suix_getCoinMetadata", "params": [coin_type]
+    })
+    if metadata.get("error"):
+        raise ValueError("SUI_METADATA_RPC_ERROR")
+    result = metadata.get("result")
+    if not result:
+        raise ValueError("SUI_COIN_METADATA_NOT_FOUND")
+    supply = post_json(SUI_RPC, {
+        "jsonrpc": "2.0", "id": 2, "method": "suix_getTotalSupply", "params": [coin_type]
+    })
+    supply_result = supply.get("result") or {}
+    raw_supply = supply_result.get("value")
+    decimals = int(result.get("decimals") or 0)
+    total_supply = None
+    if raw_supply is not None:
+        try:
+            total_supply = int(raw_supply) / (10 ** decimals)
+        except (TypeError, ValueError, OverflowError):
+            total_supply = None
+    return {
+        "coin_type": coin_type, "name": result.get("name"),
+        "symbol": result.get("symbol"), "decimals": decimals,
+        "description": (result.get("description") or "")[:1000],
+        "icon_url": result.get("iconUrl"),
+        "total_supply_tokens": total_supply,
+        "source": "Sui mainnet JSON-RPC",
+        "limitations": ["El suministro total on-chain no equivale a suministro circulante.",
+                        "Este método no devuelve concentración de holders ni calendario de desbloqueos."]
+    }
 
 
 def defillama_protocol(slug):
     url = "https://api.llama.fi/protocol/" + urllib.parse.quote(slug, safe="")
     data = request_json(url)
+    series = data.get("tvl") or []
+    now = datetime.now(timezone.utc).timestamp()
+    def nearest(days):
+        target = now - days * 86400
+        valid = [x for x in series if isinstance(x, dict) and isinstance(x.get("date"), (int, float)) and isinstance(x.get("totalLiquidityUSD"), (int, float))]
+        if not valid:
+            return None
+        point = min(valid, key=lambda x: abs(x["date"] - target))
+        return {"date_utc": datetime.fromtimestamp(point["date"], timezone.utc).isoformat(),
+                "tvl_usd": point["totalLiquidityUSD"]}
+    current = series[-1].get("totalLiquidityUSD") if series and isinstance(series[-1], dict) else None
+    tvl_7d = nearest(7)
+    tvl_30d = nearest(30)
+    change_7d = ((current / tvl_7d["tvl_usd"]) - 1) * 100 if current and tvl_7d and tvl_7d["tvl_usd"] else None
+    change_30d = ((current / tvl_30d["tvl_usd"]) - 1) * 100 if current and tvl_30d and tvl_30d["tvl_usd"] else None
     return {
-        "name": data.get("name"), "symbol": data.get("symbol"), "category": data.get("category"),
-        "chains": data.get("chains", []), "tvl": data.get("tvl"),
+        "name": data.get("name"), "symbol": data.get("symbol"),
+        "category": data.get("category"), "chains": data.get("chains", []),
+        "current_chain_tvls": data.get("currentChainTvls", {}),
+        "current_tvl_usd": current, "tvl_7d_reference": tvl_7d,
+        "tvl_30d_reference": tvl_30d,
+        "tvl_change_7d_pct": round(change_7d, 2) if change_7d is not None else None,
+        "tvl_change_30d_pct": round(change_30d, 2) if change_30d is not None else None,
         "description": (data.get("description") or "")[:2000],
         "url": data.get("url"), "twitter": data.get("twitter"),
         "audits": data.get("audits"), "audit_links": data.get("audit_links"),
-        "source": "DefiLlama"
+        "source": "DeFiLlama API",
+        "methodology_note": "TVL measures assets deposited in tracked protocol contracts; it is not token market capitalization or proof of token value."
     }
+
+
+def google_news_rss(project_name, symbol):
+    query = f'"{project_name}" "{symbol}" crypto when:30d'
+    params = urllib.parse.urlencode({"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"})
+    xml_text = urllib.request.urlopen(
+        urllib.request.Request("https://news.google.com/rss/search?" + params,
+                                headers={"User-Agent": "SurtidoGo-ATH-Research/2.0"}),
+        timeout=15
+    ).read()
+    root = ET.fromstring(xml_text)
+    items = []
+    for item in root.findall("./channel/item")[:20]:
+        source = item.findtext("source")
+        items.append({
+            "title": item.findtext("title"),
+            "url": item.findtext("link"),
+            "published_at": item.findtext("pubDate"),
+            "publisher": source
+        })
+    return {"query": query, "result_count": len(items), "items": items,
+            "limitations": ["Agregador de noticias; revisar la fuente original.",
+                            "Una noticia o titular no demuestra que el evento haya ocurrido ni su impacto en precio."]}
 
 
 def cryptopanic_news(symbol):
@@ -145,39 +296,77 @@ def cryptopanic_news(symbol):
     data = request_json("https://cryptopanic.com/api/developer/v2/posts/?" + params)
     posts = data.get("results") or []
     return [{"title": x.get("title"), "url": x.get("url"), "published_at": x.get("published_at"),
-             "source": (x.get("source") or {}).get("title"),
-             "kind": x.get("kind"), "votes": x.get("votes")}
+             "source": (x.get("source") or {}).get("title"), "kind": x.get("kind"), "votes": x.get("votes")}
             for x in posts[:20]]
 
 
 def build_report(symbol, chain=None, contract=None, defillama_slug=None, reference_price=None):
+    symbol = symbol.upper()
+    base = base_asset_symbol(symbol)
+    registry = registry_asset(symbol) or {}
+    chain = chain or registry.get("chain")
+    contract = contract or registry.get("contract")
+    defillama_slug = defillama_slug or registry.get("defillama_slug")
+    project_name = registry.get("project_name", base)
     report = {
-        "schema_version": "1.0", "symbol": symbol.upper(),
+        "schema_version": "2.0", "symbol": symbol,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "identity_policy": "No identity, tokenomics, or project claims are assigned from ticker alone.",
+        "identity_policy": "No token identity is inferred from ticker or price proximity alone.",
         "bitunix_reference_price_usdt": reference_price,
+        "project_identity": {
+            "project_name_candidate": project_name,
+            "base_symbol": base,
+            "chain_candidate": chain,
+            "token_contract_candidate": contract,
+            "registry_match": bool(registry),
+            "evidence": registry.get("identity_sources", []),
+            "status": "PENDING_CROSS_SOURCE_VALIDATION"
+        },
         "sources": {}
     }
+    bitunix = safe_call(lambda: bitunix_market_metadata(symbol))
+    report["sources"]["bitunix_market_metadata"] = bitunix
+    metadata = bitunix.get("data") if bitunix.get("status") == "OK" else None
+    if metadata and str(metadata.get("base", "")).upper() == base and registry:
+        report["project_identity"]["status"] = "SUPPORTED_CROSS_SOURCE_MAPPING_NOT_BITUNIX_CONTRACT_ATTESTATION"
+        report["project_identity"]["note"] = "Bitunix confirma el ticker base; el mapeo a proyecto/contrato se apoya además en las fuentes independientes del registro. Bitunix no publica aquí la dirección blockchain."
+    elif metadata and str(metadata.get("base", "")).upper() != base:
+        report["project_identity"]["status"] = "CONFLICT_BITUNIX_BASE_SYMBOL"
+    elif registry:
+        report["project_identity"]["status"] = "REGISTRY_MATCH_EXCHANGE_NOT_VERIFIED"
+    else:
+        report["project_identity"]["status"] = "UNVERIFIED_SYMBOL_ONLY"
+
     report["sources"]["dexscreener_symbol_candidates"] = safe_call(lambda: dexscreener_search(symbol, reference_price))
     if chain and contract:
-        report["sources"]["dexscreener_contract"] = safe_call(lambda: dexscreener_contract(chain, contract))
+        report["sources"]["dexscreener_exact_contract_pools"] = safe_call(lambda: dexscreener_contract(chain, contract, reference_price))
     else:
-        report["sources"]["dexscreener_contract"] = {"status": "NOT_CONFIGURED", "note": "Falta chain + contract exactos."}
+        report["sources"]["dexscreener_exact_contract_pools"] = {"status": "NOT_CONFIGURED", "note": "Falta chain + contract exactos; no inferir por ticker."}
+    if chain == "sui" and contract:
+        report["sources"]["sui_coin_metadata"] = safe_call(lambda: sui_coin_metadata(contract))
+    else:
+        report["sources"]["sui_coin_metadata"] = {"status": "NOT_APPLICABLE", "note": "La consulta de metadata on-chain Sui requiere un coin type Sui exacto."}
     if defillama_slug:
         report["sources"]["defillama"] = safe_call(lambda: defillama_protocol(defillama_slug))
     else:
         report["sources"]["defillama"] = {"status": "NOT_CONFIGURED", "note": "Falta slug exacto del protocolo; no asociar por ticker."}
-    if os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip():
-        report["sources"]["cryptopanic_news"] = safe_call(lambda: cryptopanic_news(symbol))
-    else:
-        report["sources"]["cryptopanic_news"] = {"status": "NOT_CONFIGURED",
-            "note": "CryptoPanic requiere auth_token; configura CRYPTOPANIC_AUTH_TOKEN como GitHub Secret."}
+    report["sources"]["google_news_rss"] = safe_call(lambda: google_news_rss(project_name, base))
+    report["sources"]["cryptopanic_news"] = safe_call(lambda: cryptopanic_news(base))
+    report["known_project_references"] = registry.get("project_references", [])
+    report["known_audit_references"] = registry.get("audit_references", [])
+    report["not_yet_verified"] = [
+        "Suministro circulante y distribución real entre holders: requiere un indexador on-chain con cobertura adecuada.",
+        "Calendario de unlocks: contrastar calendario oficial del proyecto con fuentes independientes; no inferir ventas por un unlock.",
+        "Alcance y versión desplegada de cada auditoría: una auditoría no garantiza ausencia de vulnerabilidades.",
+        "La correspondencia entre el ticker base del perpetuo Bitunix y el contrato blockchain no está atestada por la API de trading_pairs."
+    ]
     report["limitations"] = [
-        "Coincidencias por ticker son candidatos y pueden pertenecer a otro activo.",
-        "Los datos DEX no describen necesariamente el contrato perpetuo de Bitunix.",
-        "No se infieren desbloqueos, concentración de holders, auditorías ni seguridad si la fuente no entrega evidencia.",
+        "Coincidencias por ticker o precio solo son candidatos y pueden pertenecer a otro activo.",
+        "La liquidez de un pool DEX puede ser reducida y no equivale a profundidad del contrato perpetuo.",
+        "TVL del protocolo no es capitalización ni valor atribuible directamente al token.",
         "Noticias y votos sociales no demuestran veracidad ni causalidad del movimiento.",
-        "Ausencia de datos no significa ausencia de riesgo o de noticias."
+        "Ausencia de datos no significa ausencia de riesgo o de noticias.",
+        "No se usa CoinGecko ni se requiere su API key."
     ]
     return report
 
@@ -188,7 +377,7 @@ def main():
     parser.add_argument("--chain")
     parser.add_argument("--contract")
     parser.add_argument("--defillama-slug")
-    parser.add_argument("--reference-price", type=float, help="Precio vivo Bitunix en USDT; solo para ordenar candidatos DEX por proximidad.")
+    parser.add_argument("--reference-price", type=float)
     parser.add_argument("--out", default="ath_research.json")
     args = parser.parse_args()
     if bool(args.chain) != bool(args.contract):
@@ -197,6 +386,7 @@ def main():
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
     print(json.dumps({"symbol": args.symbol.upper(), "output": args.out,
+                      "identity_status": report["project_identity"]["status"],
                       "sources": {k: v.get("status", "OK") for k, v in report["sources"].items()}},
                      ensure_ascii=False))
 
