@@ -61,9 +61,19 @@ El volumen se evalúa por contexto y siempre junto con el comportamiento del pre
 - El módulo no hace investigación fundamental/social completa del proyecto, ni verifica contratos de redes spot, tokenomics o unlocks. Esos datos requieren identificar inequívocamente el activo y contrastar fuentes independientes.
 - Nunca coloca órdenes, modifica posiciones ni gestiona cuentas.
 
+## Scanner Top 20 LONG (Bitunix)
+
+- Consulta únicamente endpoints públicos de Bitunix Futures; no usa CoinGecko ni claves privadas.
+- Forma primero un universo de contratos USDT abiertos con liquidez y después ordena por variación positiva de 24h ponderada por volumen cotizado.
+- El Top 20 es LONG-orientado: no rellena plazas con activos bajistas o planos. Si solo hay 13 positivos que pasan los filtros, informa 13, no inventa 7 candidatos.
+- Excluye materias primas por subyacentes conocidos (por ejemplo NATGAS, oro/plata, petróleo WTI/Brent, cobre y otros metales/granos) y por metadatos del contrato. La lista es conservadora y debe actualizarse si Bitunix añade nuevos símbolos.
+- Informa cuántos contratos de materias primas excluyó y cuántos candidatos positivos encontró.
+- La extensión contra SMA20 diaria/4H se calcula usando el mismo precio vivo del ticker para ambas medias. Si una SMA20 no está disponible, la distancia queda nula; nunca se sustituye por el porcentaje de un cierre antiguo.
+- Extensión moderada es advertencia; extensión severa bloquea perseguir el precio. La distancia a la media no constituye una señal LONG por sí sola.
+
 ## Pruebas
 
-GitHub Actions ejecuta `py_compile` y pruebas unitarias para niveles, paginación, precio vivo/cierre, volumen relativo, doji de alto volumen, retroceso de menor volumen, volumen inválido y ruptura + retest.
+GitHub Actions ejecuta `py_compile` y pruebas unitarias para niveles, paginación, precio vivo/cierre, extensión SMA20 con precio vivo, volumen relativo, doji de alto volumen, retroceso de menor volumen, volumen inválido, ruptura + retest, exclusión de materias primas y ranking Top 20 sin relleno bajista.
 
 ## Referencias metodológicas
 
