@@ -536,6 +536,7 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
     report["not_yet_verified"] = [
         "Suministro circulante y distribución real entre holders: requiere un indexador on-chain con cobertura adecuada.",
         "Calendario de unlocks: contrastar calendario oficial del proyecto con fuentes independientes; no inferir ventas por un unlock.",
+        "Sentimiento en X/Telegram no está integrado; Reddit RSS solo recoge menciones públicas y no produce una puntuación automática.",
         "Alcance y versión desplegada de cada auditoría: una auditoría no garantiza ausencia de vulnerabilidades.",
         "La correspondencia entre el ticker base del perpetuo Bitunix y el contrato blockchain no está atestada por la API de trading_pairs."
     ]
@@ -543,7 +544,8 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
         "Coincidencias por ticker o precio solo son candidatos y pueden pertenecer a otro activo.",
         "La liquidez de un pool DEX puede ser reducida y no equivale a profundidad del contrato perpetuo.",
         "TVL del protocolo no es capitalización ni valor atribuible directamente al token.",
-        "Noticias y votos sociales no demuestran veracidad ni causalidad del movimiento.",
+        "Noticias y publicaciones sociales no demuestran veracidad ni causalidad del movimiento.",
+        "Reddit RSS puede omitir contenido, mezclar homónimos o estar temporalmente bloqueado; no equivale a un muestreo representativo de la comunidad.",
         "Ausencia de datos no significa ausencia de riesgo o de noticias.",
         "No se usa CoinGecko ni se requiere su API key."
     ]
