@@ -1,6 +1,11 @@
 name: Analizador ATH - Top 20 Trending Bitunix
 
 on:
+  push:
+    branches: [analizador-ath]
+    paths:
+      - "analizador-ath/trending.py"
+      - ".github/workflows/analizador-ath-trending.yml"
   workflow_dispatch:
     inputs:
       limit:
