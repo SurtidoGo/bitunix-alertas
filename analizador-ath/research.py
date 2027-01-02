@@ -390,6 +390,56 @@ def google_news_rss(project_name, symbol):
                         "Una noticia o titular no demuestra que el evento haya ocurrido ni su impacto en precio."]
     }
 
+def reddit_search_rss(project_name, symbol):
+    query = f'"{project_name}" OR "{symbol}"'
+    params = urllib.parse.urlencode({"q": query, "sort": "new", "t": "month"})
+    req = urllib.request.Request(
+        "https://www.reddit.com/search.rss?" + params,
+        headers={"User-Agent": "SurtidoGo-ATH-Research/2.0"}
+    )
+    with urllib.request.urlopen(req, timeout=15) as response:
+        root = ET.fromstring(response.read())
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    items = []
+    for entry in root.findall("atom:entry", ns)[:30]:
+        title = entry.findtext("atom:title", default="", namespaces=ns)
+        title_lower = title.lower()
+        project_match = project_name.lower() in title_lower
+        symbol_match = symbol.upper() in title.upper()
+        if not (project_match or symbol_match):
+            continue
+        link = entry.find("atom:link", ns)
+        author = entry.find("atom:author/atom:name", ns)
+        items.append({
+            "title": title,
+            "url": link.get("href") if link is not None else None,
+            "published_at": entry.findtext("atom:updated", default="", namespaces=ns),
+            "author": author.text if author is not None else None,
+            "relevance": "PROJECT_NAME_MATCH" if project_match else "TICKER_ONLY_REVIEW"
+        })
+    return {
+        "query": query, "result_count": len(items), "items": items[:20],
+        "limitations": [
+            "Public Reddit RSS is user-generated discussion, not verified project information.",
+            "No automated bullish/bearish sentiment score is assigned; posts require manual context review.",
+            "No results do not prove absence of community discussion."
+        ]
+    }
+
+
+def extract_social_risk_flags(reddit_source):
+    if reddit_source.get("status") != "OK":
+        return {"status": "SOCIAL_SOURCE_UNAVAILABLE", "items_for_review": []}
+    items = (reddit_source.get("data") or {}).get("items") or []
+    terms = ("scam", "rug", "exploit", "hack", "manipulation", "unlock", "vesting", "withdrawal")
+    flagged = [x for x in items if any(term in (x.get("title") or "").lower() for term in terms)]
+    return {
+        "status": "COMMUNITY_RISK_MENTIONS_FOUND_REQUIRES_VERIFICATION" if flagged else "NO_FLAGGED_TITLES_FOUND_NOT_PROOF_OF_ABSENCE",
+        "items_for_review": flagged[:10],
+        "note": "Las menciones son opiniones de usuarios y no prueban que el hecho sea cierto."
+    }
+
+
 def cryptopanic_news(symbol):
     token = os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip()
     if not token:
@@ -458,6 +508,8 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
     else:
         report["sources"]["defillama"] = {"status": "NOT_CONFIGURED", "note": "Falta slug exacto del protocolo; no asociar por ticker."}
     report["sources"]["google_news_rss"] = safe_call(lambda: google_news_rss(project_name, base))
+    report["sources"]["reddit_community_mentions"] = safe_call(lambda: reddit_search_rss(project_name, base))
+    report["social_risk_flags"] = extract_social_risk_flags(report["sources"]["reddit_community_mentions"])
     if os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip():
         report["sources"]["cryptopanic_news"] = safe_call(lambda: cryptopanic_news(base))
     else:
