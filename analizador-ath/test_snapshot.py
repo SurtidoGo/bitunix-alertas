@@ -117,6 +117,22 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result["positioning_proxy"], "LONGS_PAY_SHORTS")
         self.assertEqual(request.call_count, 3)
 
+    def test_funding_context_uses_public_websocket_price_channel_as_fallback(self):
+        ws_price = {
+            "fr": "0.0008", "mp": "3.4", "ip": "3.39",
+            "ft": "2027-01-02T00:00:00Z", "nft": "2027-01-02T08:00:00Z"
+        }
+        with patch.object(ath, "get_json", side_effect=[
+            ath.DataError("single down"), ath.DataError("batch down"),
+            ath.DataError("history down")
+        ]):
+            result = ath.funding_context("MAGMAUSDT", websocket_price=ws_price, last_price=3.41)
+        self.assertEqual(result["current_rate_source"], "PUBLIC_WEBSOCKET_PRICE_CHANNEL")
+        self.assertEqual(result["funding_interval_hours"], 8)
+        self.assertEqual(result["last_price"], 3.41)
+        self.assertEqual(result["positioning_proxy"], "LONGS_PAY_SHORTS")
+        self.assertEqual(result["history_status"], "UNAVAILABLE")
+
     def test_funding_context_keeps_current_rate_when_history_endpoint_fails(self):
         current = [{"symbol": "MAGMAUSDT", "fundingRate": "-0.0002",
                     "fundingInterval": 4, "nextFundingTime": "1800000000000"}]
