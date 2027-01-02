@@ -629,9 +629,16 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None):
     )
     daily_extension_pct = trends["1d"].get("price_vs_sma20_pct")
     four_hour_extension_pct = trends["4h"].get("price_vs_sma20_pct")
+    # Separate a normal/extended trend from a truly stretched move.
+    # A moderate distance from 4H SMA20 is a watch condition, not an automatic block:
+    # strong trends can remain above the average while building a healthy pullback.
     is_overextended = (
-        (daily_extension_pct is not None and daily_extension_pct > 20) or
-        (four_hour_extension_pct is not None and four_hour_extension_pct > 10)
+        (daily_extension_pct is not None and daily_extension_pct > 25) or
+        (four_hour_extension_pct is not None and four_hour_extension_pct > 15)
+    )
+    extension_watch = (
+        (daily_extension_pct is not None and daily_extension_pct > 15) or
+        (four_hour_extension_pct is not None and four_hour_extension_pct > 8)
     )
     swing = vol.get("swing_volume_analysis", {})
     pullback_contracting = (
@@ -673,8 +680,11 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None):
             "daily_price_vs_sma20_pct": daily_extension_pct,
             "daily_limit_pct": 20,
             "four_hour_price_vs_sma20_pct": four_hour_extension_pct,
-            "four_hour_limit_pct": 10,
-            "method": "Heuristic anti-chasing filter; not a valuation measure."
+            "four_hour_limit_pct": 15,
+            "watch_only": extension_watch and not is_overextended,
+            "watch_daily_limit_pct": 15,
+            "watch_four_hour_limit_pct": 8,
+            "method": "Severe extension blocks chasing; moderate extension is a caution only and must be assessed with structure, pullback and volume. Not a valuation measure."
         },
         "decision": "WAIT",
         "actionability": "NOT_ACTIONABLE_WAITING_FOR_CONFIRMATION",
@@ -688,7 +698,7 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None):
             "No aceptar presión vendedora dominante en los proxies de volumen 1H o 4H.",
             "Para ruptura: exigir cierre por encima de resistencia con volumen relativo; preferir retest y confirmación, no perseguir la vela.",
             "Exigir estructura y MACD 1D/4H alineados; el MACD no es una señal autónoma.",
-            "No perseguir precio si está más de 20% sobre SMA20 diaria o 10% sobre SMA20 4H; esperar retroceso.",
+            "La extensión moderada (>15% sobre SMA20 diaria o >8% sobre SMA20 4H) es advertencia, no bloqueo automático; solo bloquear extensión severa (>25% diaria o >15% 4H), y aun así esperar retroceso.");
             "Evitar LONG si funding positivo supera 0.1% por liquidación: indica coste/crowding alto; revisar antes de mantener durante el settlement.",
             "No entrar si 1D/4H pierden alineación, la zona se invalida o el precio queda extendido."
         ],
@@ -710,7 +720,7 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None):
     if is_overextended:
         plan["decision"] = "WAIT_PULLBACK"
         plan["actionability"] = "NOT_ACTIONABLE_OVEREXTENDED_WAITING_FOR_PULLBACK"
-        plan["reason"] = "Precio demasiado separado de SMA20 en 1D o 4H; esperar retroceso y nueva confirmación, no perseguir."
+        plan["reason"] = "Extensión severa respecto a SMA20 diaria/4H; esperar retroceso y nueva confirmación, no perseguir."
         return plan
     if high_positive_funding:
         plan["decision"] = "WAIT"
