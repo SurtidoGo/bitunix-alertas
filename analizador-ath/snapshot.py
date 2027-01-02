@@ -765,8 +765,13 @@ def funding_context(symbol):
     if not isinstance(current_rows, list) or not current_rows:
         raise DataError("FUNDING_RATE_NOT_RETURNED")
     current = current_rows[0]
-    history = get_json("/api/v1/futures/market/get_funding_rate_history", {"symbol": symbol, "limit": 20})
-    history = history if isinstance(history, list) else []
+    history_status = "OK"
+    try:
+        history = get_json("/api/v1/futures/market/get_funding_rate_history", {"symbol": symbol, "limit": 20})
+        history = history if isinstance(history, list) else []
+    except Exception:
+        history = []
+        history_status = "UNAVAILABLE"
     parsed = []
     for row in history:
         try:
@@ -804,6 +809,7 @@ def funding_context(symbol):
         "last_price": current.get("lastPrice"),
         "positioning_proxy": "LONGS_PAY_SHORTS" if rate > 0 else "SHORTS_PAY_LONGS" if rate < 0 else "NEUTRAL",
         "extremity_heuristic": extremity,
+        "history_status": history_status,
         "history_count": len(parsed),
         "history_average_rate": round(statistics.mean(history_rates), 8) if history_rates else None,
         "history_min_rate": min(history_rates) if history_rates else None,
@@ -966,6 +972,7 @@ def main():
         result["ticker_snapshot_at"] = datetime.fromtimestamp(ticker_snapshot_ms / 1000, timezone.utc).isoformat()
         result["trade_flow_snapshot"] = capture_public_trade_flow(symbol, duration_seconds=12)
         result["derivatives_context"] = {
+            "observed_at_utc": datetime.now(timezone.utc).isoformat(),
             "funding": optional_market_source(lambda: funding_context(symbol)),
             "order_book": optional_market_source(lambda: order_book_context(symbol)),
             "open_interest": {
