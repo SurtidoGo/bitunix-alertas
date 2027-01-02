@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Discover and analyze Bitunix USDT perpetual trending candidates using public endpoints."""
+# Scanner version: 1.0.1
 import argparse
 import json
 import math
