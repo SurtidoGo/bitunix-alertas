@@ -92,6 +92,30 @@
       "unlock_schedule_status": "RULES_PUBLISHED_EXACT_DATES_NOT_FULLY_VERIFIED"
     },
     "x_handle": "Magma_Finance",
-    "x_handle_source": "https://feed-content.bithumb.com/cms/6d59e709-f75a-4397-b63b-e65060a0c681.pdf"
+    "x_handle_source": "https://feed-content.bithumb.com/cms/6d59e709-f75a-4397-b63b-e65060a0c681.pdf",
+    "unlock_schedule_references": [
+      {
+        "source": "MEXC editorial citing third-party unlock calendar",
+        "reported_date": "2027-01-01",
+        "reported_amount_millions": 23.89,
+        "url": "https://www.mexc.co/crypto-pulse/article/magma-token-unlock-jan-1-206126",
+        "status": "THIRD_PARTY_ESTIMATE_NOT_PRIMARY_CONFIRMATION"
+      },
+      {
+        "source": "Tokenomics.com unlock tracker",
+        "reported_date": "2027-01-16",
+        "reported_amount_millions": 23.1,
+        "url": "https://app.tokenomics.com/tokenomics/magma-finance/unlocks",
+        "status": "THIRD_PARTY_ESTIMATE_DERIVED_FROM_PROJECT_VESTING_RULES"
+      },
+      {
+        "source": "Vestream unlock and wallet review",
+        "reported_date": "2027-01-16",
+        "reported_amount_millions": 23.13,
+        "url": "https://www.vestream.io/tokens/magma",
+        "status": "THIRD_PARTY_ONCHAIN_REVIEW_NOT_PROJECT_ATTESTATION",
+        "note": "The review says the investor/contributor allocations are in wallets rather than an on-chain lock contract; this must be checked against current on-chain state."
+      }
+    ]
   }
 }
