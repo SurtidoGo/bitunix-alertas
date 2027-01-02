@@ -53,6 +53,11 @@ class DoublePatternTests(unittest.TestCase):
         self.assertEqual(result["pattern"], "DOBLE SUELO")
         self.assertEqual(result["side"], "LONG")
 
+    def test_double_pattern_without_relative_volume_is_not_alerted(self):
+        frame = make_frame("top")
+        frame.loc[49, "vol_ratio"] = 1.19
+        self.assertIsNone(_detectar_doble_techo_suelo(frame))
+
     def test_pattern_without_neckline_break_is_not_alerted(self):
         self.assertIsNone(_detectar_doble_techo_suelo(make_frame("top", confirmed=False)))
         self.assertIsNone(_detectar_doble_techo_suelo(make_frame("bottom", confirmed=False)))
