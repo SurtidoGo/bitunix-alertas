@@ -1,4 +1,5 @@
 import unittest
+import json
 from unittest.mock import patch
 
 import snapshot
@@ -64,6 +65,65 @@ class TrendingScannerTests(unittest.TestCase):
         self.assertEqual(positive_count, 2)
         self.assertTrue(all(x["change_24h_pct"] > 0 for x in ranked))
         self.assertTrue(all(x["long_momentum_eligible"] for x in ranked))
+
+    def test_quality_prefers_healthy_long_pullback_over_severely_extended_wait(self):
+        healthy = {
+            "analysis_status": "ANALYSIS_READY",
+            "trend_states": {"1d": "BULLISH", "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH"},
+            "trend_details": {
+                "1d": {"macd_state": "BULLISH", "macd_signal_state": "BULLISH"},
+                "4h": {"macd_state": "BULLISH", "macd_signal_state": "BULLISH"}
+            },
+            "pullback_volume": {
+                "status": "PULLBACK_CANDIDATE", "direction": "LONG",
+                "pullback_volume_contracting": True, "pullback_to_impulse_volume_ratio": 0.62
+            },
+            "breakout_retest": {"status": "RETEST_HELD_WAIT_CONFIRMATION"},
+            "extension_state": "NORMAL",
+            "data_quality": {"recent_missing_interval_count": {
+                "15m_last_16_bars": 0, "1h_last_6_bars": 0, "4h_last_3_bars": 0
+            }}
+        }
+        extended = {
+            "analysis_status": "ANALYSIS_READY_WITH_GAPS",
+            "trend_states": {"1d": "MIXED", "4h": "BULLISH", "1h": "MIXED", "15m": "MIXED"},
+            "trend_details": {
+                "1d": {"macd_state": "BEARISH", "macd_signal_state": "BEARISH"},
+                "4h": {"macd_state": "MIXED", "macd_signal_state": "MIXED"}
+            },
+            "pullback_volume": {
+                "status": "PULLBACK_CANDIDATE", "direction": "SHORT",
+                "pullback_volume_contracting": True, "pullback_to_impulse_volume_ratio": 0.54
+            },
+            "breakout_retest": {"status": "NO_RECENT_CONFIRMED_BREAKOUT"},
+            "extension_state": "SEVERE",
+            "data_quality": {"recent_missing_interval_count": {
+                "15m_last_16_bars": 0, "1h_last_6_bars": 0, "4h_last_3_bars": 0
+            }}
+        }
+        self.assertGreater(
+            trending.setup_quality(healthy)["score"],
+            trending.setup_quality(extended)["score"]
+        )
+        self.assertEqual(trending.setup_quality(healthy)["label"], "FAVORABLE_WATCH")
+
+    def test_quality_penalizes_recent_data_gaps(self):
+        base = {
+            "analysis_status": "ANALYSIS_READY",
+            "trend_states": {"1d": "BULLISH", "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH"},
+            "trend_details": {},
+            "pullback_volume": {}, "breakout_retest": {},
+            "extension_state": "NORMAL",
+            "data_quality": {"recent_missing_interval_count": {
+                "15m_last_16_bars": 0, "1h_last_6_bars": 0, "4h_last_3_bars": 0
+            }}
+        }
+        with_gaps = json.loads(json.dumps(base))
+        with_gaps["data_quality"]["recent_missing_interval_count"]["15m_last_16_bars"] = 2
+        self.assertGreater(
+            trending.setup_quality(base)["score"],
+            trending.setup_quality(with_gaps)["score"]
+        )
 
 
 if __name__ == "__main__":
