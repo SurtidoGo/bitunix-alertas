@@ -204,6 +204,17 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(len(result["security_or_manipulation_mentions"]), 1)
         self.assertEqual(len(result["liquidity_or_concentration_mentions"]), 1)
 
+    def test_unlock_schedule_assessment_detects_conflicting_dates_and_amounts(self):
+        flags = {"unlock_mentions": [
+            {"title": "Magma unlock Jan 1 23.89M tokens"},
+            {"title": "Magma unlock Jan 16 23.12 million tokens"},
+            {"title": "Magma unlock Feb 2027 23.12M tokens"}
+        ]}
+        result = research.assess_unlock_schedule(flags)
+        self.assertEqual(result["status"], "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION")
+        self.assertEqual(result["reported_amounts_millions"], [23.12, 23.89])
+        self.assertEqual(result["reported_day_mentions"], ["Jan 1", "Jan 16"])
+
     def test_dex_pool_liquidity_concentration_is_measured_only_across_returned_pools(self):
         source = {"status": "OK", "data": {"pairs": [
             {"url": "https://dex.example/1", "liquidity_usd": 1000000,
