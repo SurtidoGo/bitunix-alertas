@@ -395,7 +395,9 @@ def assess_unlock_schedule(news_flags, curated_references=None):
         else:
             amount_groups[-1].append(amount)
     amount_conflict = len(amount_groups) > 1
-    # Different dates can be separate scheduled tranches, not a contradiction.\n    # Distinct reported amounts still require primary-source review.\n    conflict = amount_conflict
+    # Different dates can be separate scheduled tranches, not a contradiction.
+    # Distinct reported amounts still require primary-source review.
+    conflict = amount_conflict
     return {
         "status": "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION"
                   if conflict else "UNVERIFIED_REPORTS_FOUND"
