@@ -290,6 +290,46 @@ def defillama_protocol(slug):
     }
 
 
+def build_dex_liquidity_concentration(dex_source):
+    if dex_source.get("status") != "OK":
+        return {"status": "UNAVAILABLE"}
+    pairs = (dex_source.get("data") or {}).get("pairs") or []
+    valid = []
+    for pair in pairs:
+        liquidity = number_or_none(pair.get("liquidity_usd"))
+        if liquidity is not None and liquidity > 0:
+            valid.append((liquidity, pair))
+    if not valid:
+        return {"status": "INSUFFICIENT_DATA"}
+    valid.sort(key=lambda x: x[0], reverse=True)
+    total = sum(x[0] for x in valid)
+    largest_share = valid[0][0] / total * 100
+    top3_share = sum(x[0] for x in valid[:3]) / total * 100
+    low_count = sum(1 for value, _ in valid if value < 25000)
+    high_turnover_count = sum(
+        1 for _, pair in valid
+        if (number_or_none(pair.get("volume_to_liquidity_multiple_24h")) or 0) > 5
+    )
+    return {
+        "status": "OK",
+        "pairs_with_reported_liquidity": len(valid),
+        "total_reported_liquidity_usd_across_returned_pools": round(total, 2),
+        "largest_pool_liquidity_usd": round(valid[0][0], 2),
+        "largest_pool_share_pct": round(largest_share, 2),
+        "top_3_pools_share_pct": round(top3_share, 2),
+        "pools_below_25000_usd_liquidity": low_count,
+        "pools_with_24h_volume_over_5x_liquidity": high_turnover_count,
+        "concentration_status": "HIGH_SINGLE_POOL_CONCENTRATION" if largest_share >= 80 else
+                                "MODERATE_POOL_CONCENTRATION" if largest_share >= 50 else "DISTRIBUTED_ACROSS_POOLS",
+        "top_pool_urls": [pair.get("url") for _, pair in valid[:3]],
+        "limitations": [
+            "Concentración calculada solo sobre los pools devueltos por DexScreener para el contrato exacto.",
+            "No mide concentración de holders ni profundidad del perpetuo Bitunix.",
+            "Ratios extremos de volumen/liquidez requieren revisión; no prueban wash trading."
+        ]
+    }
+
+
 def build_valuation_context(dex_source, defillama_source):
     if dex_source.get("status") != "OK" or defillama_source.get("status") != "OK":
         return {"status": "UNAVAILABLE"}
@@ -314,16 +354,21 @@ def build_valuation_context(dex_source, defillama_source):
 
 def extract_news_risk_flags(news_source):
     if news_source.get("status") != "OK":
-        return {"status": "NEWS_UNAVAILABLE", "unlock_mentions": [], "security_or_manipulation_mentions": []}
+        return {"status": "NEWS_UNAVAILABLE", "unlock_mentions": [],
+                "security_or_manipulation_mentions": [], "liquidity_or_concentration_mentions": []}
     items = (news_source.get("data") or {}).get("items") or []
     unlock_terms = ("unlock", "vesting", "token release", "tokenomics")
     risk_terms = ("exploit", "hack", "manipulation", "vulnerability", "security incident")
+    liquidity_terms = ("reserve", "liquidity", "withdrawal", "pool", "concentration", "whale")
     unlocks = [x for x in items if any(term in (x.get("title") or "").lower() for term in unlock_terms)]
     risks = [x for x in items if any(term in (x.get("title") or "").lower() for term in risk_terms)]
+    liquidity = [x for x in items if any(term in (x.get("title") or "").lower() for term in liquidity_terms)]
+    found = bool(unlocks or risks or liquidity)
     return {
-        "status": "MENTIONS_FOUND_REQUIRES_PRIMARY_SOURCE_CHECK" if unlocks or risks else "NO_MATCHING_RECENT_HEADLINES_FOUND_NOT_PROOF_OF_ABSENCE",
+        "status": "MENTIONS_FOUND_REQUIRES_PRIMARY_SOURCE_CHECK" if found else "NO_MATCHING_RECENT_HEADLINES_FOUND_NOT_PROOF_OF_ABSENCE",
         "unlock_mentions": unlocks[:10],
         "security_or_manipulation_mentions": risks[:10],
+        "liquidity_or_concentration_mentions": liquidity[:10],
         "note": "Titulares agregados; confirmar fechas, cantidades y hechos en documentos o canales primarios antes de atribuirles impacto."
     }
 
@@ -346,7 +391,8 @@ def google_news_rss(project_name, symbol):
     queries = [
         f'"{project_name}" "{symbol}" crypto when:30d',
         f'"{project_name}" "{symbol}" (unlock OR vesting OR tokenomics OR audit OR exploit) when:90d',
-        f'"{project_name}" "{symbol}" unlock January when:90d'
+        f'"{project_name}" "{symbol}" unlock January when:90d',
+        f'"{project_name}" "{symbol}" (liquidity OR reserves OR withdrawals OR pool OR concentration) when:7d'
     ]
     unique = {}
     for query in queries:
@@ -477,6 +523,9 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
     report["project_tokenomics_claims"] = project_claims
     report["valuation_context"] = build_valuation_context(
         report["sources"]["dexscreener_exact_contract_pools"], report["sources"]["defillama"]
+    )
+    report["dex_liquidity_concentration"] = build_dex_liquidity_concentration(
+        report["sources"]["dexscreener_exact_contract_pools"]
     )
     report["news_risk_flags"] = extract_news_risk_flags(report["sources"]["google_news_rss"])
     sui_result = report["sources"]["sui_coin_metadata"]
