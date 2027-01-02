@@ -204,6 +204,26 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result["status"], "LOW_SAMPLE")
         self.assertEqual(result["side_balance"], "LOW_SAMPLE")
 
+    def test_extension_guard_uses_live_price_not_stale_timeframe_close(self):
+        structures = {
+            "1h": {"last_price": 115, "supports": [], "resistances": [], "atr": 1},
+            "15m": {"last_price": 115, "supports": [], "resistances": [], "atr": 1}
+        }
+        trends = {
+            "1d": {"state": "BULLISH", "sma20": 100, "price_vs_sma20_pct": 40},
+            "4h": {"state": "BULLISH", "sma20": 100, "price_vs_sma20_pct": 40},
+            "1h": {"state": "MIXED"}, "15m": {"state": "MIXED"}
+        }
+        plan = ath.make_plan(
+            structures, trends, {"volume_state_proxy": "UNAVAILABLE"},
+            live_price=115
+        )
+        guard = plan["extension_guard"]
+        self.assertEqual(guard["daily_price_vs_sma20_pct"], 15.0)
+        self.assertEqual(guard["four_hour_price_vs_sma20_pct"], 15.0)
+        self.assertFalse(guard["is_overextended"])
+        self.assertTrue(guard["watch_only"])
+
     def test_insufficient_history_does_not_produce_entry(self):
         structures = {
             "4h": {"last_price": 100, "supports": [], "resistances": [], "atr": 1},
