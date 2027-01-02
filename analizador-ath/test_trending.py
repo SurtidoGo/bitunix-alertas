@@ -38,6 +38,7 @@ class TrendingScannerTests(unittest.TestCase):
             {"symbol": "NATGASUSDT", "lastPrice": "3", "open": "2.8", "quoteVol": "7000000", "baseVol": "1", "high": "3.1", "low": "2.7"},
             {"symbol": "CLUSDT", "lastPrice": "91", "open": "90", "quoteVol": "6000000", "baseVol": "1", "high": "92", "low": "89"},
             {"symbol": "SOXSUSDT", "lastPrice": "25", "open": "20", "quoteVol": "5000000", "baseVol": "1", "high": "26", "low": "19"},
+            {"symbol": "LOWVOLUSDT", "lastPrice": "1.2", "open": "1.0", "quoteVol": "100000", "baseVol": "1", "high": "1.3", "low": "0.9"},
         ]
         pairs = [
             {"symbol": "BANUSDT", "base": "BAN", "quote": "USDT", "symbolStatus": "OPEN"},
@@ -46,6 +47,7 @@ class TrendingScannerTests(unittest.TestCase):
             {"symbol": "NATGASUSDT", "base": "NATGAS", "quote": "USDT", "symbolStatus": "OPEN"},
             {"symbol": "CLUSDT", "base": "CL", "quote": "USDT", "symbolStatus": "OPEN"},
             {"symbol": "SOXSUSDT", "base": "SOXS", "quote": "USDT", "symbolStatus": "OPEN"},
+            {"symbol": "LOWVOLUSDT", "base": "LOWVOL", "quote": "USDT", "symbolStatus": "OPEN"},
         ]
         with patch.object(snapshot, "get_json", side_effect=[tickers, pairs]):
             ranked, exchange_count, liquid_count, excluded, excluded_funds, positive_count = trending.discover_candidates(20, 100)
