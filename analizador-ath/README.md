@@ -71,7 +71,7 @@ Consulta [REFERENCIAS_VOLUMEN.md](REFERENCIAS_VOLUMEN.md) para fuentes oficiales
 ## Investigación fundamental y de noticias
 
 - `research.py` genera un segundo informe `ath_research.json` junto al análisis técnico.
-- DEX Screener busca pares por ticker base (por ejemplo, `MAGMAUSDT` → `MAGMA`) solo para mostrar candidatos; nunca declara identidad confirmada por ticker. Cuando hay precio Bitunix, ordena candidatos por proximidad de precio y luego liquidez, y agrupa pools duplicados por red+contrato; esa proximidad es solo una heurística y no demuestra identidad. Para revisar el token correcto se deben indicar `chain` y `contract` exactos.
+- DEX Screener busca pares por ticker base (por ejemplo, `MAGMAUSDT` → `MAGMA`) solo para mostrar candidatos; nunca declara identidad confirmada por ticker. Cuando hay precio Bitunix, ordena candidatos por proximidad de precio y luego liquidez, y agrupa pools duplicados por red+contrato. Separa los candidatos con diferencia de precio ≤5% de las colisiones de ticker; ese umbral es solo un filtro heurístico y no demuestra identidad. Para revisar el token correcto se deben indicar `chain` y `contract` exactos.
 - DeFiLlama se consulta solo con `defillama_slug` explícito; devuelve datos del protocolo como TVL, cadenas, categoría, enlaces y auditorías si la fuente los publica.
 - CryptoPanic se consulta si está configurado el secreto `CRYPTOPANIC_AUTH_TOKEN`; de lo contrario queda como `NOT_CONFIGURED`.
 - Para activar las fuentes autenticadas, añade las claves en GitHub → Settings → Secrets and variables → Actions. Nunca pegues las claves en el código ni en el chat.
