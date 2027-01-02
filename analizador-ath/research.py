@@ -465,6 +465,54 @@ def google_news_rss(project_name, symbol):
                         "Una noticia o titular no demuestra que el evento haya ocurrido ni su impacto en precio."]
     }
 
+def x_social_search(project_name, symbol, official_handle=None):
+    token = os.getenv("X_BEARER_TOKEN", "").strip()
+    if not token:
+        return {"status": "NOT_CONFIGURED",
+                "note": "X API requiere X_BEARER_TOKEN como GitHub Secret; no se acepta ni solicita el token por chat."}
+    clauses = [f'"{project_name}"', symbol.upper()]
+    if official_handle:
+        clauses.append("from:" + official_handle.lstrip("@"))
+    query = "(" + " OR ".join(clauses) + ") lang:en -is:retweet"
+    params = urllib.parse.urlencode({
+        "query": query, "max_results": 100,
+        "tweet.fields": "created_at,public_metrics,lang,author_id"
+    })
+    payload = request_json(
+        "https://api.x.com/2/tweets/search/recent?" + params,
+        headers={"Authorization": "Bearer " + token}
+    )
+    tweets = payload.get("data") or []
+    return {
+        "query": query, "result_count": len(tweets),
+        "tweets": [{
+            "id": x.get("id"), "text": x.get("text"),
+            "created_at": x.get("created_at"), "author_id": x.get("author_id"),
+            "lang": x.get("lang"), "public_metrics": x.get("public_metrics", {})
+        } for x in tweets[:100]],
+        "limitations": [
+            "La búsqueda reciente depende del nivel de acceso y límites de X API.",
+            "Menciones y métricas no equivalen a sentimiento representativo ni verifican hechos.",
+            "No se genera puntuación automática bullish/bearish."
+        ]
+    }
+
+
+def extract_social_risk_flags(social_source):
+    if social_source.get("status") != "OK":
+        return {"status": "SOCIAL_SOURCE_NOT_CONFIGURED_OR_UNAVAILABLE", "items_for_review": []}
+    tweets = (social_source.get("data") or {}).get("tweets") or []
+    terms = ("scam", "rug", "exploit", "hack", "manipulation", "unlock", "vesting",
+             "withdrawal", "liquidity", "reserve", "concentration")
+    flagged = [x for x in tweets if any(term in (x.get("text") or "").lower() for term in terms)]
+    return {
+        "status": "SOCIAL_RISK_MENTIONS_FOUND_REQUIRES_VERIFICATION" if flagged else
+                  "NO_FLAGGED_SOCIAL_TEXT_FOUND_NOT_PROOF_OF_ABSENCE",
+        "items_for_review": flagged[:20],
+        "note": "Publicaciones y métricas son opiniones/actividad de usuarios, no pruebas de hechos ni sentimiento global."
+    }
+
+
 def cryptopanic_news(symbol):
     token = os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip()
     if not token:
@@ -533,14 +581,16 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
     else:
         report["sources"]["defillama"] = {"status": "NOT_CONFIGURED", "note": "Falta slug exacto del protocolo; no asociar por ticker."}
     report["sources"]["google_news_rss"] = safe_call(lambda: google_news_rss(project_name, base))
-    report["sources"]["social_mentions"] = {
-        "status": "NOT_INTEGRATED",
-        "note": "Reddit retiró sus feeds RSS públicos en noviembre de 2026; no se scrapea contenido ni se inventa sentimiento. X/Telegram requieren una fuente/API autorizada."
-    }
-    report["social_risk_flags"] = {
-        "status": "SOCIAL_SOURCE_NOT_INTEGRATED",
-        "note": "No hay publicaciones sociales autenticadas para medir sentimiento o verificar rumores."
-    }
+    if os.getenv("X_BEARER_TOKEN", "").strip():
+        report["sources"]["social_mentions"] = safe_call(
+            lambda: x_social_search(project_name, base, registry.get("x_handle"))
+        )
+    else:
+        report["sources"]["social_mentions"] = {
+            "status": "NOT_CONFIGURED",
+            "note": "X API requiere X_BEARER_TOKEN como GitHub Secret. Reddit RSS público fue retirado; no se scrapea."
+        }
+    report["social_risk_flags"] = extract_social_risk_flags(report["sources"]["social_mentions"])
     if os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip():
         report["sources"]["cryptopanic_news"] = safe_call(lambda: cryptopanic_news(base))
     else:
@@ -571,7 +621,7 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
     report["not_yet_verified"] = [
         "Suministro circulante y distribución real entre holders: requiere un indexador on-chain con cobertura adecuada.",
         "Calendario de unlocks: contrastar calendario oficial del proyecto con fuentes independientes; no inferir ventas por un unlock.",
-        "Sentimiento social en X/Telegram/Reddit no está integrado por falta de una fuente autorizada y estable; no inferirlo a partir de titulares.",
+        "Sentimiento social no es representativo sin X_BEARER_TOKEN y muestreo adecuado; Reddit RSS público fue retirado y no se scrapea.",
         "Alcance y versión desplegada de cada auditoría: una auditoría no garantiza ausencia de vulnerabilidades.",
         "La correspondencia entre el ticker base del perpetuo Bitunix y el contrato blockchain no está atestada por la API de trading_pairs."
     ]
@@ -580,7 +630,7 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
         "La liquidez de un pool DEX puede ser reducida y no equivale a profundidad del contrato perpetuo.",
         "TVL del protocolo no es capitalización ni valor atribuible directamente al token.",
         "Noticias y publicaciones sociales no demuestran veracidad ni causalidad del movimiento.",
-        "Sin fuente social autenticada no se reporta sentimiento de comunidad; ausencia de datos no equivale a sentimiento neutral.",
+        "Publicaciones sociales y sus métricas no prueban veracidad ni representan a toda la comunidad; no se calcula sentimiento automático.",
         "Ausencia de datos no significa ausencia de riesgo o de noticias.",
         "No se usa CoinGecko ni se requiere su API key."
     ]
