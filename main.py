@@ -13,7 +13,7 @@ import numpy as np
 
 from oro_giro import analizar_giro_tendencia
 from monitor_ob_retest import escanear_eventos, crear_mensaje_evento
-from strategy_filters import (filtrar_velas_cerradas, validar_regimen_4h, calidad_accion_precio, nivel_opuesto_mas_cercano, evaluar_libro_ordenes)
+from strategy_filters import (filtrar_velas_cerradas, validar_regimen_4h, calidad_accion_precio, confirmar_volumen, nivel_opuesto_mas_cercano, evaluar_libro_ordenes)
 
 
 # ============================================================
@@ -943,7 +943,7 @@ def analizar_simbolo(mercado):
         if lado == "NEUTRAL":
             return None
 
-        if direccion(h1) != lado:
+        if direccion(h1) != lado or not validar_regimen_4h(h1, lado):
             return None
         if not validar_regimen_4h(h4, lado):
             return None
@@ -985,6 +985,8 @@ def analizar_simbolo(mercado):
         # Confirmación de entrada y lectura de acción del precio.
         ema_ok = confirmar_ema(m15, lado)
         accion_ok, accion_label = calidad_accion_precio(m15, lado, atr15)
+        volumen_ratio_15m = float(m15.iloc[-1]["vol_ratio"])
+        volumen_ok = confirmar_volumen(m15, lado, minimo=1.20)
         nivel_opuesto = nivel_opuesto_mas_cercano(h1, precio, lado, atr1h)
         distancia_nivel = nivel_opuesto["distance_atr"]
         # Un nivel que ya rechazó el precio varias veces se trata como barrera más fuerte.
@@ -1020,6 +1022,9 @@ def analizar_simbolo(mercado):
         if volumen_alto:
             score += 5
             evidencias.append("Volumen 1H elevado · contexto")
+        if volumen_ok:
+            score += 5
+            evidencias.append("Volumen 15M confirma el impulso")
 
         if ema_ok:
             score += 10
@@ -1047,7 +1052,7 @@ def analizar_simbolo(mercado):
         evidencia_estructura = zona_ob or zona_fvg or liquidez != "SIN CONFIRMAR"
         evidencia_impulso = desplazamiento or liquidez != "SIN CONFIRMAR"
         if (
-            not ema_ok or not accion_ok or not sin_fomo
+            not ema_ok or not accion_ok or not volumen_ok or not sin_fomo
             or not espacio_suficiente or not evidencia_estructura
             or not evidencia_impulso or score < PUNTUACION_MINIMA
         ):
@@ -1151,6 +1156,7 @@ def analizar_simbolo(mercado):
             "fvg": texto_zona(fvg),
             "liquidity": liquidez,
             "volume_ratio": float(h1.iloc[-1]["vol_ratio"]),
+            "volume_ratio_15m": volumen_ratio_15m,
             "atr15_pct": atr15_pct,
             "atr1h_pct": atr1h_pct,
             "rsi": float(m15.iloc[-1]["rsi"]),
@@ -1227,7 +1233,7 @@ def crear_mensaje(s):
         f"Spread libro: {s.get('orderbook_spread_pct', 0):.3f}% · "
         f"Profundidad bid/ask: {s.get('orderbook_bid_depth', 0):.0f}/"
         f"{s.get('orderbook_ask_depth', 0):.0f} USDT\n"
-        f"Volumen 1H: {s['volume_ratio']:.2f}x\n"
+        f"Volumen 1H: {s['volume_ratio']:.2f}x · 15M: {s.get('volume_ratio_15m', 0):.2f}x\n"
         f"{presion_texto}\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"🕒 {hora} · Hora de Cuba\n"
