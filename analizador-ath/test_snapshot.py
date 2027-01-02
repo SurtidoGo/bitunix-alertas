@@ -103,6 +103,7 @@ class AnalyzerTests(unittest.TestCase):
             result = ath.funding_context("MAGMAUSDT")
         self.assertEqual(result["positioning_proxy"], "LONGS_PAY_SHORTS")
         self.assertEqual(result["extremity_heuristic"], "HIGH_POSITIVE")
+        self.assertEqual(result["estimated_funding_cost_per_100_usdt_if_rate_unchanged"], 0.12)
         self.assertEqual(result["history_count"], 2)
         self.assertIn("ratio real", " ".join(result["limitations"]).lower())
 
@@ -198,6 +199,32 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(plan["decision"], "WAIT")
         self.assertEqual(plan["bias"], "MIXED_OR_NO_LONG_BIAS")
         self.assertIn("MACD", plan["reason"])
+
+    def test_plan_blocks_long_when_positive_funding_is_extreme(self):
+        structures = {
+            "1h": {"last_price": 100.5,
+                   "supports": [{"zone_low": 99.5, "zone_high": 100.0}],
+                   "resistances": [{"zone_low": 105, "zone_high": 106, "price": 105.5}],
+                   "atr": 1},
+            "15m": {"last_price": 100.5, "supports": [], "resistances": [], "atr": 1}
+        }
+        trends = {
+            "1d": {"state": "BULLISH", "macd_state": "BULLISH",
+                   "macd_signal_state": "BULLISH", "price_vs_sma20_pct": 5},
+            "4h": {"state": "BULLISH", "macd_state": "BULLISH",
+                   "macd_signal_state": "BULLISH", "price_vs_sma20_pct": 3},
+            "1h": {"state": "BULLISH"}, "15m": {"state": "BULLISH"}
+        }
+        plan = ath.make_plan(
+            structures, trends, {"volume_state_proxy": "POSITIVE_PARTICIPATION_PROXY"},
+            {"volume_state_proxy": "POSITIVE_PARTICIPATION_PROXY"},
+            {"volume_state_proxy": "POSITIVE_PARTICIPATION_PROXY"},
+            {"current_funding_rate": 0.002, "funding_interval_hours": 4,
+             "positioning_proxy": "LONGS_PAY_SHORTS"}
+        )
+        self.assertEqual(plan["decision"], "WAIT")
+        self.assertEqual(plan["actionability"], "NOT_ACTIONABLE_HIGH_POSITIVE_FUNDING")
+        self.assertTrue(plan["funding_guard"]["high_positive_funding_blocks_long"])
 
     def test_plan_blocks_long_review_when_4h_volume_proxy_is_bearish(self):
         structures = {
