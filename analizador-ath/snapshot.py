@@ -483,7 +483,7 @@ def trend_state(candles):
     return {"state": state, "sma20": fast, "sma50": slow, "last_close": closes[-1]}
 
 
-def make_plan(structures, trends, vol):
+def make_plan(structures, trends, vol, vol_1h=None):
     s1, s15 = structures["1h"], structures["15m"]
     price = s15["last_price"]
     nearest_support = s1["supports"][0] if s1["supports"] else None
@@ -497,6 +497,9 @@ def make_plan(structures, trends, vol):
     )
     recovery_confirmed = vol.get("bullish_recovery_confirmed") is True
     breakout_retest_confirmed = vol.get("breakout_retest", {}).get("status") == "CONFIRMED"
+    vol_1h = vol_1h or {}
+    higher_tf_volume_state = vol_1h.get("volume_state_proxy", "UNAVAILABLE")
+    higher_tf_volume_not_bearish = higher_tf_volume_state != "NEGATIVE_PARTICIPATION_PROXY"
     plan = {
         "bias": "LONG" if aligned else "MIXED_OR_NO_LONG_BIAS",
         "decision": "WAIT",
@@ -515,6 +518,7 @@ def make_plan(structures, trends, vol):
             "breakout_retest_confirmed": breakout_retest_confirmed,
             "volume_state_proxy": vol.get("volume_state_proxy"),
             "effort_vs_result": vol.get("effort_vs_result"),
+            "1h_volume_state_proxy": higher_tf_volume_state,
         },
         "reason": "No hay confirmación suficiente para recomendar entrada inmediata."
     }
@@ -548,7 +552,7 @@ def make_plan(structures, trends, vol):
         plan["decision"] = "WAIT_PULLBACK"
         plan["reason"] = "Precio separado más de 2.5% del soporte; esperar retest, no perseguir."
     elif (
-        trends["1h"]["state"] == "BULLISH" and
+        trends["1h"]["state"] == "BULLISH" and higher_tf_volume_not_bearish and
         ((pullback_contracting and support_retest_held and recovery_confirmed) or breakout_retest_confirmed)
     ):
         plan["decision"] = "SETUP_IN_REVIEW"
@@ -628,7 +632,7 @@ def main():
         result["trend_alignment"] = trends
         result["impulse_pullback_volume"] = vol
         result["volume_analysis_by_timeframe"] = volume_by_timeframe
-        result["operational_plan"] = make_plan(structures, trends, vol)
+        result["operational_plan"] = make_plan(structures, trends, vol, volume_by_timeframe["1h"])
         gap_counts = {
             tf: sum(max(0, (result["candles"][tf][i]["time"] -
                             result["candles"][tf][i-1]["time"]) // INTERVAL_MS[tf] - 1)
