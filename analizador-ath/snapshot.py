@@ -804,7 +804,12 @@ def main():
             )
         if result["data_quality"]["history_15m_hours"] < 47:
             raise DataError("Bitunix devolvió menos de 48 horas reales de velas 15m.")
-        result["status"] = "ANALYSIS_READY"
+        result["status"] = (
+            "ANALYSIS_READY_WITH_GAPS"
+            if (not result["data_quality"]["history_15m_window_complete"] or
+                any(gap_counts.values()))
+            else "ANALYSIS_READY"
+        )
     except Exception as exc:
         result["error"] = str(exc)
         result["status"] = "DATA_INSUFFICIENT"
@@ -815,7 +820,7 @@ def main():
         "symbol": symbol, "status": result["status"],
         "error": result.get("error"), "output": args.out
     }, ensure_ascii=False))
-    if result["status"] != "ANALYSIS_READY":
+    if result["status"] not in ("ANALYSIS_READY", "ANALYSIS_READY_WITH_GAPS"):
         return 2
 
 
