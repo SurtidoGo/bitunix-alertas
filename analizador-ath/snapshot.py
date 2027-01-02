@@ -640,11 +640,15 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None, l
     four_hour_sma20 = trends["4h"].get("sma20")
     daily_extension_pct = (
         round((extension_reference_price / daily_sma20 - 1) * 100, 3)
-        if daily_sma20 and daily_sma20 > 0 else trends["1d"].get("price_vs_sma20_pct")
+        if daily_sma20 and daily_sma20 > 0 else (
+            trends["1d"].get("price_vs_sma20_pct") if live_price is None else None
+        )
     )
     four_hour_extension_pct = (
         round((extension_reference_price / four_hour_sma20 - 1) * 100, 3)
-        if four_hour_sma20 and four_hour_sma20 > 0 else trends["4h"].get("price_vs_sma20_pct")
+        if four_hour_sma20 and four_hour_sma20 > 0 else (
+            trends["4h"].get("price_vs_sma20_pct") if live_price is None else None
+        )
     )
     # Separate a normal/extended trend from a truly stretched move.
     # A moderate distance from 4H SMA20 is a watch condition, not an automatic block:
