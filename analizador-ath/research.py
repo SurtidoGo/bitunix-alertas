@@ -317,7 +317,8 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
     defillama_slug = defillama_slug or registry.get("defillama_slug")
     registry_mapping_matches = bool(
         registry and chain == registry.get("chain") and
-        str(contract or "").lower() == str(registry.get("contract") or "").lower()
+        str(contract or "").lower() == str(registry.get("contract") or "").lower() and
+        defillama_slug == registry.get("defillama_slug")
     )
     project_name = registry.get("project_name", base)
     report = {
@@ -339,7 +340,7 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
     bitunix = safe_call(lambda: bitunix_market_metadata(symbol))
     report["sources"]["bitunix_market_metadata"] = bitunix
     metadata = bitunix.get("data") if bitunix.get("status") == "OK" else None
-    if metadata and str(metadata.get("base", "")).upper() == base and registry:
+    if metadata and str(metadata.get("base", "")).upper() == base and registry_mapping_matches:
         report["project_identity"]["status"] = "SUPPORTED_CROSS_SOURCE_MAPPING_NOT_BITUNIX_CONTRACT_ATTESTATION"
         report["project_identity"]["note"] = "Bitunix confirma el ticker base; el mapeo a proyecto/contrato se apoya además en las fuentes independientes del registro. Bitunix no publica aquí la dirección blockchain."
     elif metadata and str(metadata.get("base", "")).upper() != base:
