@@ -109,6 +109,47 @@ def sma(values, period):
     return sum(values[-period:]) / period if len(values) >= period else None
 
 
+def ema_series(values, period):
+    if len(values) < period:
+        return [None] * len(values)
+    result = [None] * len(values)
+    alpha = 2 / (period + 1)
+    result[period - 1] = sum(values[:period]) / period
+    for i in range(period, len(values)):
+        result[i] = values[i] * alpha + result[i - 1] * (1 - alpha)
+    return result
+
+
+def macd_summary(values, fast_period=12, slow_period=26, signal_period=9):
+    fast = ema_series(values, fast_period)
+    slow = ema_series(values, slow_period)
+    line = [f - s if f is not None and s is not None else None for f, s in zip(fast, slow)]
+    valid_line = [x for x in line if x is not None]
+    signal = ema_series(valid_line, signal_period)
+    valid_signal = [x for x in signal if x is not None]
+    if len(valid_signal) < 2:
+        return {"state": "INSUFFICIENT_DATA", "line": None, "signal": None,
+                "histogram": None, "histogram_change": None}
+    histogram = valid_line[-1] - valid_signal[-1]
+    previous_histogram = valid_line[-2] - valid_signal[-2]
+    state = "BULLISH" if histogram > 0 else "BEARISH" if histogram < 0 else "NEUTRAL"
+    if histogram > 0:
+        momentum = "BULLISH_STRENGTHENING" if histogram > previous_histogram else "BULLISH_WEAKENING"
+    elif histogram < 0:
+        momentum = "BEARISH_STRENGTHENING" if histogram < previous_histogram else "BEARISH_WEAKENING"
+    else:
+        momentum = "NEUTRAL"
+    return {
+        "state": state,
+        "line": round(valid_line[-1], 12),
+        "signal": round(valid_signal[-1], 12),
+        "histogram": round(histogram, 12),
+        "histogram_change": round(histogram - previous_histogram, 12),
+        "momentum": momentum,
+        "parameters": {"fast": fast_period, "slow": slow_period, "signal": signal_period}
+    }
+
+
 def atr(candles, period=14):
     if len(candles) < period + 1:
         return None
@@ -502,10 +543,22 @@ def volume_diagnostics(candles):
 def trend_state(candles):
     closes = [c["close"] for c in candles]
     fast, slow = sma(closes, 20), sma(closes, 50)
+    macd = macd_summary(closes)
     if fast is None or slow is None:
-        return {"state": "INSUFFICIENT_DATA", "sma20": fast, "sma50": slow}
+        return {"state": "INSUFFICIENT_DATA", "sma20": fast, "sma50": slow, "macd": macd,
+                "macd_state": macd["state"]}
     state = "BULLISH" if closes[-1] > fast > slow else "BEARISH" if closes[-1] < fast < slow else "MIXED"
-    return {"state": state, "sma20": fast, "sma50": slow, "last_close": closes[-1]}
+    fast_prev = sma(closes[:-5], 20) if len(closes) > 24 else None
+    slow_prev = sma(closes[:-10], 50) if len(closes) > 59 else None
+    fast_slope = ((fast / fast_prev) - 1) * 100 if fast_prev else None
+    slow_slope = ((slow / slow_prev) - 1) * 100 if slow_prev else None
+    return {
+        "state": state, "sma20": fast, "sma50": slow, "last_close": closes[-1],
+        "price_vs_sma20_pct": round((closes[-1] / fast - 1) * 100, 3) if fast else None,
+        "sma20_slope_pct_5_bars": round(fast_slope, 3) if fast_slope is not None else None,
+        "sma50_slope_pct_10_bars": round(slow_slope, 3) if slow_slope is not None else None,
+        "macd": macd, "macd_state": macd["state"]
+    }
 
 
 def make_plan(structures, trends, vol, vol_1h=None):
@@ -513,7 +566,11 @@ def make_plan(structures, trends, vol, vol_1h=None):
     price = s15["last_price"]
     nearest_support = s1["supports"][0] if s1["supports"] else None
     nearest_resistance = s1["resistances"][0] if s1["resistances"] else None
-    aligned = trends["1d"]["state"] == "BULLISH" and trends["4h"]["state"] == "BULLISH"
+    aligned = (
+        trends["1d"]["state"] == "BULLISH" and trends["4h"]["state"] == "BULLISH" and
+        trends["1d"].get("macd_state") == "BULLISH" and
+        trends["4h"].get("macd_state") == "BULLISH"
+    )
     swing = vol.get("swing_volume_analysis", {})
     pullback_contracting = (
         swing.get("status") == "PULLBACK_CANDIDATE" and
@@ -537,6 +594,7 @@ def make_plan(structures, trends, vol, vol_1h=None):
             "El retroceso debe mostrar volumen cotizado decreciente frente al impulso, sin tomarlo como señal suficiente.",
             "El soporte debe ser probado y defendido; exigir cierre 15m de recuperación con volumen relativo y avance de precio.",
             "Para ruptura: exigir cierre por encima de resistencia con volumen relativo; preferir retest y confirmación, no perseguir la vela.",
+            "Exigir estructura y MACD 1D/4H alineados; el MACD no es una señal autónoma.",
             "No entrar si 1D/4H pierden alineación, la zona se invalida o el precio queda extendido."
         ],
         "volume_evidence": {
@@ -550,7 +608,7 @@ def make_plan(structures, trends, vol, vol_1h=None):
         "reason": "No hay confirmación suficiente para recomendar entrada inmediata."
     }
     if not aligned:
-        plan["reason"] = "1D y 4H no están alineados alcistas; no proponer compra por defecto."
+        plan["reason"] = "1D/4H no tienen estructura y MACD simultáneamente alcistas; no proponer compra por defecto."
         return plan
     if not nearest_support:
         plan["reason"] = "No se identificó soporte 1H cercano con pivotes suficientes."
