@@ -7,6 +7,9 @@ import pandas as pd
 
 INTERVALO_15M_MS = 15 * 60 * 1000
 INTERVALO_1H_MS = 60 * 60 * 1000
+MIN_RVOL_CONFIRMACION = 1.20
+MAX_VELAS_RETEST = 4
+MAX_VELAS_ESPERA_RETEST = 8
 
 
 def _cerradas(df, duracion_ms, ahora_ms):
@@ -127,6 +130,8 @@ def _detectar_doble_techo_suelo(df):
     apertura = float(actual["open"])
     cuerpo = abs(cierre - apertura)
     if cuerpo < atr * 0.20:
+        return None
+    if float(actual.get("vol_ratio", 0.0)) < MIN_RVOL_CONFIRMACION:
         return None
 
     pivotes_high = []
@@ -254,12 +259,14 @@ def _analizar_uno(item, obtener_velas, zona_horaria, ahora_ms):
                         and close > zona["high"]
                         and close > open_
                         and body >= atr * 0.25
+                        and float(v.get("vol_ratio", 0.0)) >= MIN_RVOL_CONFIRMACION
                     )
                 return (
                     cierre_previo >= zona["low"]
                     and close < zona["low"]
                     and close < open_
                     and body >= atr * 0.25
+                    and float(v.get("vol_ratio", 0.0)) >= MIN_RVOL_CONFIRMACION
                 )
 
             salida.append({
@@ -316,7 +323,7 @@ def escanear_eventos(mercado, obtener_velas, estado, zona_horaria, max_workers=4
         long_side = c["side"] == "LONG"
 
         # La ruptura solo arma el seguimiento; no genera una notificación.
-        if not reg.get("break_candle"):
+        if not reg.get("break_candle") or reg.get("phase") in ("INVALIDATED", "EXPIRED"):
             if c["breaks_now"]:
                 monitor[key] = {
                     "phase": "BROKEN",
@@ -335,13 +342,21 @@ def escanear_eventos(mercado, obtener_velas, estado, zona_horaria, max_workers=4
         if int(c["candle_id"]) <= int(reg.get("break_candle", "0")):
             continue
 
+        # Evitar retesteos tardíos: una ruptura pierde vigencia tras 8 velas 15M.
+        velas_desde_rotura = (
+            int(c["candle_id"]) - int(reg.get("break_candle", "0"))
+        ) // INTERVALO_15M_MS
+        if velas_desde_rotura > MAX_VELAS_ESPERA_RETEST:
+            reg["phase"] = "EXPIRED"
+            continue
+
         # Invalidación: el precio atraviesa toda la zona antes de confirmar.
         if (long_side and c["close"] < zone["low"]) or (
             not long_side and c["close"] > zone["high"]
         ):
             reg["phase"] = "INVALIDATED"
             continue
-        if reg.get("phase") == "INVALIDATED" or reg.get("alert_sent"):
+        if reg.get("phase") in ("INVALIDATED", "EXPIRED") or reg.get("alert_sent"):
             continue
 
         touched = (
@@ -354,7 +369,11 @@ def escanear_eventos(mercado, obtener_velas, estado, zona_horaria, max_workers=4
             else c["close"] < zone["low"] and c["close"] < c["open"]
         )
         cuerpo = abs(c["close"] - c["open"])
-        confirmacion = favorable_close and cuerpo >= c["atr"] * 0.25
+        confirmacion = (
+            favorable_close
+            and cuerpo >= c["atr"] * 0.25
+            and c["volume_ratio"] >= MIN_RVOL_CONFIRMACION
+        )
 
         if not reg.get("retest_sent"):
             if not touched:
@@ -378,6 +397,12 @@ def escanear_eventos(mercado, obtener_velas, estado, zona_horaria, max_workers=4
 
         # Si el primer retesteo no confirmó, esperar una vela cerrada posterior.
         if int(c["candle_id"]) <= int(reg.get("retest_candle", "0")):
+            continue
+        velas_desde_retest = (
+            int(c["candle_id"]) - int(reg.get("retest_candle", "0"))
+        ) // INTERVALO_15M_MS
+        if velas_desde_retest > MAX_VELAS_RETEST:
+            reg["phase"] = "EXPIRED"
             continue
         if confirmacion:
             patch = {
