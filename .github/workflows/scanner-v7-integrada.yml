@@ -50,4 +50,4 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python main.py
 
-# Run updated V7 branch with latest retest, FVG, and 4H gates.
+# Run V7 with import checks, closed-candle tests, retest, 1H/4H regime and RVOL gates.
