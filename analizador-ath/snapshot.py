@@ -761,7 +761,19 @@ def optional_market_source(fn):
                 "detail": str(exc)[:240]}
 
 
-def funding_context(symbol):
+def parse_exchange_time_ms(value):
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        try:
+            return int(datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp() * 1000)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+
+def funding_context(symbol, websocket_price=None, last_price=None):
     current_source = "SINGLE_SYMBOL_ENDPOINT"
     try:
         current_rows = get_json("/api/v1/futures/market/funding_rate", {"symbol": symbol})
@@ -770,9 +782,24 @@ def funding_context(symbol):
     current = next((x for x in current_rows if x.get("symbol") == symbol), None) if isinstance(current_rows, list) else None
     if current is None:
         current_source = "BATCH_ENDPOINT_FALLBACK"
-        batch_rows = get_json("/api/v1/futures/market/funding_rate/batch", {})
-        batch_rows = batch_rows if isinstance(batch_rows, list) else []
-        current = next((x for x in batch_rows if x.get("symbol") == symbol), None)
+        try:
+            batch_rows = get_json("/api/v1/futures/market/funding_rate/batch", {})
+            batch_rows = batch_rows if isinstance(batch_rows, list) else []
+            current = next((x for x in batch_rows if x.get("symbol") == symbol), None)
+        except Exception:
+            current = None
+    if current is None and websocket_price and websocket_price.get("fr") is not None:
+        current_source = "PUBLIC_WEBSOCKET_PRICE_CHANNEL"
+        current = {
+            "symbol": symbol, "fundingRate": websocket_price.get("fr"),
+            "markPrice": websocket_price.get("mp"), "indexPrice": websocket_price.get("ip"),
+            "lastPrice": last_price,
+            "nextFundingTime": parse_exchange_time_ms(websocket_price.get("nft")),
+        }
+        settlement_time = parse_exchange_time_ms(websocket_price.get("ft"))
+        next_time = parse_exchange_time_ms(websocket_price.get("nft"))
+        if settlement_time and next_time and next_time > settlement_time:
+            current["fundingInterval"] = int((next_time - settlement_time) / 3_600_000)
     if current is None:
         raise DataError("FUNDING_RATE_NOT_RETURNED_FOR_SYMBOL")
     history_status = "OK"
@@ -813,8 +840,8 @@ def funding_context(symbol):
         "current_funding_rate_bps": round(rate * 10000, 3),
         "funding_interval_hours": interval,
         "next_funding_time_utc": datetime.fromtimestamp(
-            int(current["nextFundingTime"]) / 1000, timezone.utc
-        ).isoformat() if current.get("nextFundingTime") else None,
+            parse_exchange_time_ms(current.get("nextFundingTime")) / 1000, timezone.utc
+        ).isoformat() if parse_exchange_time_ms(current.get("nextFundingTime")) else None,
         "mark_price": current.get("markPrice"),
         "index_price": current.get("indexPrice"),
         "last_price": current.get("lastPrice"),
@@ -892,6 +919,7 @@ def capture_public_trade_flow(symbol, duration_seconds=12):
     except ImportError:
         return {"status": "UNAVAILABLE", "reason": "Falta la dependencia websocket-client."}
     trades = []
+    price_channel_snapshot = None
     ws = None
     started = time.monotonic()
     sample_started_at = datetime.now(timezone.utc).isoformat()
@@ -901,7 +929,7 @@ def capture_public_trade_flow(symbol, duration_seconds=12):
         )
         ws.send(json.dumps({
             "op": "subscribe",
-            "args": [{"symbol": symbol, "ch": "trade"}]
+            "args": [{"symbol": symbol, "ch": "trade"}, {"symbol": symbol, "ch": "price"}]
         }))
         deadline = time.monotonic() + duration_seconds
         while time.monotonic() < deadline:
@@ -916,7 +944,14 @@ def capture_public_trade_flow(symbol, duration_seconds=12):
                 message = json.loads(raw)
             except (TypeError, ValueError):
                 continue
-            if message.get("ch") != "trade" or message.get("symbol") != symbol:
+            if message.get("symbol") != symbol:
+                continue
+            if message.get("ch") == "price":
+                price_payload = message.get("data") or {}
+                if isinstance(price_payload, dict):
+                    price_channel_snapshot = price_payload
+                continue
+            if message.get("ch") != "trade":
                 continue
             payload = message.get("data", [])
             if isinstance(payload, dict):
@@ -984,7 +1019,11 @@ def main():
         result["trade_flow_snapshot"] = capture_public_trade_flow(symbol, duration_seconds=12)
         result["derivatives_context"] = {
             "observed_at_utc": datetime.now(timezone.utc).isoformat(),
-            "funding": optional_market_source(lambda: funding_context(symbol)),
+            "funding": optional_market_source(lambda: funding_context(
+                symbol,
+                websocket_price=result["trade_flow_snapshot"].get("price_channel_snapshot"),
+                last_price=live_price
+            )),
             "order_book": optional_market_source(lambda: order_book_context(symbol)),
             "open_interest": {
                 "status": "NOT_INTEGRATED",
