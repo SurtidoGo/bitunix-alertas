@@ -95,7 +95,7 @@ def fetch_klines(symbol, interval, days):
     candles = sorted(rows.values(), key=lambda c: c["time"])
     now = int(time.time() * 1000)
     # The API returns closed candles; also reject malformed/future rows locally.
-    candles = [c for c in candles if c["time"] + step <= now]
+    candles = [c for c in candles if c["time"] + step <= now and c["time"] >= cutoff]
     if len(candles) < min(8, wanted):
         raise DataError(f"Histórico insuficiente {interval}: {len(candles)} velas")
     return candles
