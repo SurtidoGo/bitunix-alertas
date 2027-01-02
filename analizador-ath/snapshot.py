@@ -579,7 +579,7 @@ def trend_state(candles):
     }
 
 
-def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None):
+def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None, funding=None):
     s1, s15 = structures["1h"], structures["15m"]
     price = s15["last_price"]
     nearest_support = s1["supports"][0] if s1["supports"] else None
@@ -607,6 +607,14 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None):
     breakout_retest_confirmed = vol.get("breakout_retest", {}).get("status") == "CONFIRMED"
     vol_1h = vol_1h or {}
     vol_4h = vol_4h or {}
+    funding = funding or {}
+    try:
+        funding_rate = float(funding.get("current_funding_rate"))
+        if not math.isfinite(funding_rate):
+            funding_rate = None
+    except (TypeError, ValueError):
+        funding_rate = None
+    high_positive_funding = funding_rate is not None and funding_rate >= 0.001
     higher_tf_volume_state = vol_1h.get("volume_state_proxy", "UNAVAILABLE")
     four_hour_volume_state = vol_4h.get("volume_state_proxy", "UNAVAILABLE")
     higher_tf_volume_not_bearish = (
@@ -615,6 +623,15 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None):
     )
     plan = {
         "bias": "LONG" if directional_aligned else "MIXED_OR_NO_LONG_BIAS",
+        "funding_guard": {
+            "current_funding_rate": funding_rate,
+            "current_funding_rate_pct": round(funding_rate * 100, 5) if funding_rate is not None else None,
+            "funding_interval_hours": funding.get("funding_interval_hours"),
+            "positioning_proxy": funding.get("positioning_proxy"),
+            "high_positive_funding_blocks_long": high_positive_funding,
+            "threshold_pct_per_interval": 0.1,
+            "method": "High positive funding is a crowding/cost warning, not a standalone directional signal."
+        },
         "extension_guard": {
             "is_overextended": is_overextended,
             "daily_price_vs_sma20_pct": daily_extension_pct,
@@ -636,6 +653,7 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None):
             "Para ruptura: exigir cierre por encima de resistencia con volumen relativo; preferir retest y confirmación, no perseguir la vela.",
             "Exigir estructura y MACD 1D/4H alineados; el MACD no es una señal autónoma.",
             "No perseguir precio si está más de 20% sobre SMA20 diaria o 10% sobre SMA20 4H; esperar retroceso.",
+            "Evitar LONG si funding positivo supera 0.1% por liquidación: indica coste/crowding alto; revisar antes de mantener durante el settlement.",
             "No entrar si 1D/4H pierden alineación, la zona se invalida o el precio queda extendido."
         ],
         "volume_evidence": {
@@ -657,6 +675,11 @@ def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None):
         plan["decision"] = "WAIT_PULLBACK"
         plan["actionability"] = "NOT_ACTIONABLE_OVEREXTENDED_WAITING_FOR_PULLBACK"
         plan["reason"] = "Precio demasiado separado de SMA20 en 1D o 4H; esperar retroceso y nueva confirmación, no perseguir."
+        return plan
+    if high_positive_funding:
+        plan["decision"] = "WAIT"
+        plan["actionability"] = "NOT_ACTIONABLE_HIGH_POSITIVE_FUNDING"
+        plan["reason"] = "Funding positivo extremo: los largos pagan y el posicionamiento puede estar congestionado; esperar normalización o evaluar el coste antes del settlement."
         return plan
     if not nearest_support:
         plan["reason"] = "No se identificó soporte 1H cercano con pivotes suficientes."
@@ -846,6 +869,8 @@ def funding_context(symbol, websocket_price=None, last_price=None):
         "current_funding_rate": rate,
         "current_funding_rate_pct": round(rate * 100, 5),
         "current_funding_rate_bps": round(rate * 10000, 3),
+        "estimated_funding_cost_per_100_usdt_if_rate_unchanged": round(rate * 100, 4),
+        "rate_unit": "fraction per funding settlement; multiply by 100 for percent",
         "funding_interval_hours": interval,
         "next_funding_time_utc": datetime.fromtimestamp(
             parse_exchange_time_ms(current.get("nextFundingTime")) / 1000, timezone.utc
@@ -1092,7 +1117,11 @@ def main():
             "4h_last_3_bars": count_recent_gaps(result["candles"]["4h"], "4h", 3)
         }
         result["operational_plan"] = apply_recent_gap_guard(
-            make_plan(structures, trends, vol, volume_by_timeframe["1h"], volume_by_timeframe["4h"]),
+            make_plan(
+                structures, trends, vol, volume_by_timeframe["1h"], volume_by_timeframe["4h"],
+                result["derivatives_context"]["funding"].get("data")
+                if result["derivatives_context"]["funding"].get("status") == "OK" else None
+            ),
             recent_gap_counts
         )
         result["data_quality"] = {
