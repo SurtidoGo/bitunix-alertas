@@ -252,7 +252,7 @@ def main():
         "started_at_utc": started.isoformat(),
         "source": "Bitunix public Futures API only; no CoinGecko, no private API key",
         "universe": {
-            "eligible_open_usdt_contracts_with_valid_ticker": exchange_count,
+            "eligible_open_usdt_crypto_contracts_above_min_volume": exchange_count,
             "liquid_universe_considered": liquid_count,
             "requested_top": args.limit,
             "analyzed": len(results),
