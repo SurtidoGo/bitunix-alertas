@@ -140,6 +140,9 @@ class AnalyzerTests(unittest.TestCase):
     def test_recent_gap_count_detects_missing_bars_in_latest_window(self):
         rows = [candle(i, 10, 11, 9, 10.5) for i in [0, 1, 2, 4, 5, 8]]
         self.assertEqual(ath.count_recent_gaps(rows, "15m", 6), 3)
+        missing = ath.missing_interval_times(rows, "15m")
+        self.assertEqual(len(missing), 3)
+        self.assertTrue(missing[0].endswith("00:45:00+00:00"))
 
     def test_recent_data_gap_guard_clears_all_trade_levels(self):
         plan = {
