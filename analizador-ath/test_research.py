@@ -131,6 +131,8 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["pair_count"], 1)
         self.assertEqual(result["pairs"][0]["base_token"]["address"], contract)
         self.assertEqual(result["pairs"][0]["liquidity_quality"], "LOW_LIQUIDITY")
+        self.assertEqual(result["pairs"][0]["volume_to_liquidity_multiple_24h"], 2.0)
+        self.assertEqual(result["pairs"][0]["volume_liquidity_flag"], "NO_EXTREME_RATIO_DETECTED")
 
     def test_defillama_report_summarizes_tvl_instead_of_dumping_full_series(self):
         now = research.datetime.now(research.timezone.utc).timestamp()
