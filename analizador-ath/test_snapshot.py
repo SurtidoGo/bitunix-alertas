@@ -28,6 +28,7 @@ class AnalyzerTests(unittest.TestCase):
         falling = [float(100 - i) for i in range(80)]
         self.assertEqual(ath.macd_summary(rising)["state"], "BULLISH")
         self.assertEqual(ath.macd_summary(falling)["state"], "BEARISH")
+        self.assertIn(ath.macd_summary(rising)["signal_state"], ("BULLISH", "BEARISH", "NEUTRAL"))
         self.assertEqual(ath.macd_summary([1, 2, 3])["state"], "INSUFFICIENT_DATA")
 
     def test_trend_state_includes_macd_and_sma_slopes(self):
@@ -35,6 +36,7 @@ class AnalyzerTests(unittest.TestCase):
         result = ath.trend_state(rows)
         self.assertEqual(result["state"], "BULLISH")
         self.assertEqual(result["macd_state"], "BULLISH")
+        self.assertIn(result["macd_signal_state"], ("BULLISH", "BEARISH", "NEUTRAL"))
         self.assertIsNotNone(result["sma20_slope_pct_5_bars"])
         self.assertIsNotNone(result["macd"]["histogram"])
 
@@ -128,8 +130,8 @@ class AnalyzerTests(unittest.TestCase):
             "15m": {"last_price": 100, "supports": [], "resistances": [], "atr": 1}
         }
         trends = {
-            "1d": {"state": "BULLISH", "macd_state": "BEARISH"},
-            "4h": {"state": "BULLISH", "macd_state": "BULLISH"},
+            "1d": {"state": "BULLISH", "macd_state": "BULLISH", "macd_signal_state": "BEARISH"},
+            "4h": {"state": "BULLISH", "macd_state": "BULLISH", "macd_signal_state": "BULLISH"},
             "1h": {"state": "BULLISH"}, "15m": {"state": "BULLISH"}
         }
         plan = ath.make_plan(structures, trends, {"pullback_volume_contracting": False})
