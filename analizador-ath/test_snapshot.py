@@ -112,6 +112,21 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(request.call_count, 3)
         self.assertLess(candles[0]["time"], candles[-1]["time"])
 
+    def test_fetch_klines_trims_rows_older_than_requested_window(self):
+        step = ath.INTERVAL_MS["15m"]
+        now_ms = (1_800_000_000_000 // step) * step
+        cutoff = now_ms - 7 * 86_400_000
+        times = [cutoff - step] + [cutoff + step * i for i in range(8)]
+        rows = [{
+            "time": ts, "open": "10", "high": "11", "low": "9",
+            "close": "10.5", "baseVol": "100", "quoteVol": "1000"
+        } for ts in times]
+        with patch.object(ath.time, "time", return_value=now_ms / 1000), \
+             patch.object(ath, "get_json", side_effect=[rows, []]):
+            candles = ath.fetch_klines("MAGMAUSDT", "15m", 7)
+        self.assertEqual(len(candles), 8)
+        self.assertGreaterEqual(candles[0]["time"], cutoff)
+
     def test_structure_uses_live_reference_without_losing_closed_close(self):
         rows = [candle(i, 10 + i, 10.3 + i, 9.7 + i, 10.05 + i) for i in range(12)]
         result = ath.structure(rows, reference_price=30.0)
