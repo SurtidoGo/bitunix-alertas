@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -352,6 +353,34 @@ def build_valuation_context(dex_source, defillama_source):
     }
 
 
+def assess_unlock_schedule(news_flags):
+    mentions = news_flags.get("unlock_mentions") or []
+    amounts = set()
+    dates = set()
+    for item in mentions:
+        title = item.get("title") or ""
+        for match in re.findall(r"\b(\d+(?:\.\d+)?)\s*(?:m|million)\b", title, flags=re.I):
+            try:
+                amounts.add(round(float(match), 4))
+            except ValueError:
+                pass
+        for match in re.findall(
+            r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?!\d)",
+            title, flags=re.I
+        ):
+            dates.add(f"{match[0]} {int(match[1])}")
+    conflict = len(amounts) > 1 or len(dates) > 1
+    return {
+        "status": "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION"
+                  if conflict else "UNVERIFIED_REPORTS_FOUND"
+                  if mentions else "NO_RECENT_UNLOCK_HEADLINES_FOUND_NOT_PROOF_OF_ABSENCE",
+        "reported_amounts_millions": sorted(amounts),
+        "reported_day_mentions": sorted(dates),
+        "headline_count": len(mentions),
+        "note": "No asumir que un unlock se vende. Resolver fechas y cantidades con el calendario oficial/plan presentado al exchange y verificar movimientos on-chain."
+    }
+
+
 def extract_news_risk_flags(news_source):
     if news_source.get("status") != "OK":
         return {"status": "NEWS_UNAVAILABLE", "unlock_mentions": [],
@@ -528,6 +557,7 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
         report["sources"]["dexscreener_exact_contract_pools"]
     )
     report["news_risk_flags"] = extract_news_risk_flags(report["sources"]["google_news_rss"])
+    report["unlock_schedule_assessment"] = assess_unlock_schedule(report["news_risk_flags"])
     sui_result = report["sources"]["sui_coin_metadata"]
     if sui_result.get("status") == "OK" and project_claims.get("max_supply_tokens"):
         report["onchain_supply_check"] = compare_supply_to_project_max(
