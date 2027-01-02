@@ -36,6 +36,20 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["candidate_count"], 1)
         self.assertEqual(result["identity_status"], "UNVERIFIED_SYMBOL_MATCHES")
 
+    def test_dex_candidates_rank_by_price_proximity_not_liquidity(self):
+        payload = {"pairs": [
+            {"chainId": "solana", "baseToken": {"symbol": "MAGMA", "address": "wrong-high-liq"},
+             "quoteToken": {"symbol": "USDC"}, "priceUsd": "1.15", "liquidity": {"usd": 900000}},
+            {"chainId": "sui", "baseToken": {"symbol": "MAGMA", "address": "candidate-close"},
+             "quoteToken": {"symbol": "USDC"}, "priceUsd": "3.44", "liquidity": {"usd": 1000}}
+        ]}
+        with patch.object(research, "request_json", return_value=payload):
+            result = research.dexscreener_search("MAGMAUSDT", reference_price=3.45)
+        self.assertEqual(result["candidates"][0]["base_token"]["address"], "candidate-close")
+        self.assertEqual(result["candidates"][0]["price_distance_from_bitunix_pct"], 0.29)
+        self.assertEqual(result["ranking_method"], "PRICE_PROXIMITY_HEURISTIC_NOT_IDENTITY_PROOF")
+        self.assertEqual(result["identity_status"], "UNVERIFIED_SYMBOL_MATCHES")
+
     def test_optional_sources_report_missing_configuration(self):
         with patch.dict(research.os.environ, {}, clear=True):
             report = research.build_report("MAGMA")
