@@ -40,6 +40,14 @@ def safe_call(fn):
         return {"status": "UNAVAILABLE", "error": type(exc).__name__}
 
 
+def number_or_none(value):
+    try:
+        number = float(value)
+        return number if number == number and abs(number) != float("inf") else None
+    except (TypeError, ValueError):
+        return None
+
+
 def base_asset_symbol(symbol):
     value = str(symbol or "").strip().upper().replace("/", "").replace("-", "")
     for quote in ("USDT", "USDC", "BUSD", "FDUSD", "TUSD", "USD"):
@@ -132,10 +140,10 @@ def dexscreener_search(symbol, reference_price=None):
     if reference_price and reference_price > 0:
         candidates.sort(key=lambda x: (x["price_distance_from_bitunix_pct"] is None,
                                        x["price_distance_from_bitunix_pct"] if x["price_distance_from_bitunix_pct"] is not None else float("inf"),
-                                       -float(x.get("liquidity_usd") or 0)))
+                                       -(number_or_none(x.get("liquidity_usd")) or 0)))
         ranking_method = "PRICE_PROXIMITY_HEURISTIC_NOT_IDENTITY_PROOF"
     else:
-        candidates.sort(key=lambda x: float(x.get("liquidity_usd") or 0), reverse=True)
+        candidates.sort(key=lambda x: number_or_none(x.get("liquidity_usd")) or 0, reverse=True)
         ranking_method = "LIQUIDITY_DESCENDING_NO_PRICE_REFERENCE"
     compatible = [x for x in candidates if x.get("price_distance_from_bitunix_pct") is not None and x["price_distance_from_bitunix_pct"] <= 5.0]
     return {
@@ -307,6 +315,10 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
     chain = chain or registry.get("chain")
     contract = contract or registry.get("contract")
     defillama_slug = defillama_slug or registry.get("defillama_slug")
+    registry_mapping_matches = bool(
+        registry and chain == registry.get("chain") and
+        str(contract or "").lower() == str(registry.get("contract") or "").lower()
+    )
     project_name = registry.get("project_name", base)
     report = {
         "schema_version": "2.0", "symbol": symbol,
@@ -318,8 +330,8 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
             "base_symbol": base,
             "chain_candidate": chain,
             "token_contract_candidate": contract,
-            "registry_match": bool(registry),
-            "evidence": registry.get("identity_sources", []),
+            "registry_match": registry_mapping_matches,
+            "evidence": registry.get("identity_sources", []) if registry_mapping_matches else [],
             "status": "PENDING_CROSS_SOURCE_VALIDATION"
         },
         "sources": {}
@@ -332,7 +344,7 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
         report["project_identity"]["note"] = "Bitunix confirma el ticker base; el mapeo a proyecto/contrato se apoya además en las fuentes independientes del registro. Bitunix no publica aquí la dirección blockchain."
     elif metadata and str(metadata.get("base", "")).upper() != base:
         report["project_identity"]["status"] = "CONFLICT_BITUNIX_BASE_SYMBOL"
-    elif registry:
+    elif registry_mapping_matches:
         report["project_identity"]["status"] = "REGISTRY_MATCH_EXCHANGE_NOT_VERIFIED"
     else:
         report["project_identity"]["status"] = "UNVERIFIED_SYMBOL_ONLY"
@@ -352,8 +364,8 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
         report["sources"]["defillama"] = {"status": "NOT_CONFIGURED", "note": "Falta slug exacto del protocolo; no asociar por ticker."}
     report["sources"]["google_news_rss"] = safe_call(lambda: google_news_rss(project_name, base))
     report["sources"]["cryptopanic_news"] = safe_call(lambda: cryptopanic_news(base))
-    report["known_project_references"] = registry.get("project_references", [])
-    report["known_audit_references"] = registry.get("audit_references", [])
+    report["known_project_references"] = registry.get("project_references", []) if registry_mapping_matches else []
+    report["known_audit_references"] = registry.get("audit_references", []) if registry_mapping_matches else []
     report["not_yet_verified"] = [
         "Suministro circulante y distribución real entre holders: requiere un indexador on-chain con cobertura adecuada.",
         "Calendario de unlocks: contrastar calendario oficial del proyecto con fuentes independientes; no inferir ventas por un unlock.",
