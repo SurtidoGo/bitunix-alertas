@@ -280,6 +280,20 @@ def defillama_protocol(slug):
     }
 
 
+def compare_supply_to_project_max(total_supply, max_supply):
+    if total_supply is None or max_supply is None or float(max_supply) <= 0:
+        return {"status": "NOT_COMPARABLE"}
+    total = float(total_supply)
+    maximum = float(max_supply)
+    return {
+        "status": "WITHIN_PROJECT_CLAIM" if total <= maximum * 1.001 else "EXCEEDS_PROJECT_CLAIM",
+        "onchain_total_supply_tokens": total,
+        "project_stated_max_supply_tokens": maximum,
+        "onchain_supply_as_pct_of_project_max": round(total / maximum * 100, 4),
+        "note": "El suministro total on-chain no es el suministro circulante ni informa qué wallets pueden vender."
+    }
+
+
 def google_news_rss(project_name, symbol):
     query = f'"{project_name}" "{symbol}" crypto when:30d'
     params = urllib.parse.urlencode({"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"})
@@ -378,6 +392,16 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
             "status": "NOT_CONFIGURED",
             "note": "CryptoPanic requiere auth_token; configura CRYPTOPANIC_AUTH_TOKEN como GitHub Secret."
         }
+    project_claims = registry.get("project_tokenomics_claims", {}) if registry_mapping_matches else {}
+    report["project_tokenomics_claims"] = project_claims
+    sui_result = report["sources"]["sui_coin_metadata"]
+    if sui_result.get("status") == "OK" and project_claims.get("max_supply_tokens"):
+        report["onchain_supply_check"] = compare_supply_to_project_max(
+            (sui_result.get("data") or {}).get("total_supply_tokens"),
+            project_claims.get("max_supply_tokens")
+        )
+    else:
+        report["onchain_supply_check"] = {"status": "UNAVAILABLE_OR_NO_PROJECT_MAX_CLAIM"}
     report["known_project_references"] = registry.get("project_references", []) if registry_mapping_matches else []
     report["known_audit_references"] = registry.get("audit_references", []) if registry_mapping_matches else []
     report["not_yet_verified"] = [
