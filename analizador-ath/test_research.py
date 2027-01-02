@@ -160,14 +160,19 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(report["project_identity"]["evidence"], [])
         self.assertEqual(report["known_audit_references"], [])
 
-    def test_sui_coin_metadata_converts_raw_total_supply_using_decimals(self):
-        with patch.object(research, "post_json", side_effect=[
-            {"result": {"name": "Magma Token", "symbol": "MAGMA", "decimals": 9}},
-            {"result": {"value": "1000000000000000000"}}
-        ]):
+    def test_sui_coin_metadata_uses_graphql_and_converts_total_supply(self):
+        payload = {"data": {"coinMetadata": {
+            "name": "Magma Token", "symbol": "MAGMA", "decimals": 9,
+            "description": "Magma token", "supply": "1000000000000000000",
+            "supplyState": "FIXED"
+        }}}
+        with patch.object(research, "post_json", return_value=payload) as request:
             result = research.sui_coin_metadata("0xabc::magma::MAGMA")
         self.assertEqual(result["symbol"], "MAGMA")
         self.assertEqual(result["total_supply_tokens"], 1000000000.0)
+        self.assertEqual(result["supply_state"], "FIXED")
+        self.assertIn("graphql.mainnet.sui.io", request.call_args.args[0])
+        self.assertIn("coinMetadata", request.call_args.args[1]["query"])
 
     def test_google_news_rss_parses_title_date_and_publisher(self):
         xml = b"""<?xml version='1.0'?><rss><channel><item>
