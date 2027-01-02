@@ -353,7 +353,7 @@ def build_valuation_context(dex_source, defillama_source):
     }
 
 
-def assess_unlock_schedule(news_flags):
+def assess_unlock_schedule(news_flags, curated_references=None):
     mentions = news_flags.get("unlock_mentions") or []
     amounts = set()
     dates = set()
@@ -369,14 +369,27 @@ def assess_unlock_schedule(news_flags):
             title, flags=re.I
         ):
             dates.add(f"{match[0]} {int(match[1])}")
+    curated_references = curated_references or []
+    for reference in curated_references:
+        amount = number_or_none(reference.get("reported_amount_millions"))
+        if amount is not None:
+            amounts.add(round(amount, 4))
+        reported_date = reference.get("reported_date") or ""
+        try:
+            parsed_date = datetime.strptime(reported_date, "%Y-%m-%d")
+            dates.add(parsed_date.strftime("%b ") + str(parsed_date.day))
+        except ValueError:
+            pass
     conflict = len(amounts) > 1 or len(dates) > 1
     return {
         "status": "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION"
                   if conflict else "UNVERIFIED_REPORTS_FOUND"
-                  if mentions else "NO_RECENT_UNLOCK_HEADLINES_FOUND_NOT_PROOF_OF_ABSENCE",
+                  if mentions or curated_references else "NO_RECENT_UNLOCK_HEADLINES_FOUND_NOT_PROOF_OF_ABSENCE",
         "reported_amounts_millions": sorted(amounts),
         "reported_day_mentions": sorted(dates),
         "headline_count": len(mentions),
+        "curated_reference_count": len(curated_references),
+        "source_references": curated_references,
         "note": "No asumir que un unlock se vende. Resolver fechas y cantidades con el calendario oficial/plan presentado al exchange y verificar movimientos on-chain."
     }
 
@@ -607,7 +620,11 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
         report["sources"]["dexscreener_exact_contract_pools"]
     )
     report["news_risk_flags"] = extract_news_risk_flags(report["sources"]["google_news_rss"])
-    report["unlock_schedule_assessment"] = assess_unlock_schedule(report["news_risk_flags"])
+    unlock_references = registry.get("unlock_schedule_references", []) if registry_mapping_matches else []
+    report["known_unlock_schedule_references"] = unlock_references
+    report["unlock_schedule_assessment"] = assess_unlock_schedule(
+        report["news_risk_flags"], unlock_references
+    )
     sui_result = report["sources"]["sui_coin_metadata"]
     if sui_result.get("status") == "OK" and project_claims.get("max_supply_tokens"):
         report["onchain_supply_check"] = compare_supply_to_project_max(
