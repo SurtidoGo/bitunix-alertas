@@ -724,6 +724,11 @@ def main():
             raise DataError("Ticker Bitunix sin lastPrice/markPrice válido.")
         result["ticker_snapshot_at"] = datetime.fromtimestamp(ticker_snapshot_ms / 1000, timezone.utc).isoformat()
         result["trade_flow_snapshot"] = capture_public_trade_flow(symbol, duration_seconds=12)
+        if result["trade_flow_snapshot"].get("status") != "OK":
+            result["warnings"].append(
+                "La muestra de operaciones públicas no alcanzó el mínimo de calidad o no estuvo disponible; "
+                "se excluye del diagnóstico direccional."
+            )
         result["candles"] = {}
         history_days = {"15m": days, "1h": days, "4h": max(days, 14), "1d": max(days, 60)}
         result["history_days_by_interval"] = history_days
