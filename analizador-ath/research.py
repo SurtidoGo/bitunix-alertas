@@ -295,27 +295,40 @@ def compare_supply_to_project_max(total_supply, max_supply):
 
 
 def google_news_rss(project_name, symbol):
-    query = f'"{project_name}" "{symbol}" crypto when:30d'
-    params = urllib.parse.urlencode({"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"})
-    xml_text = urllib.request.urlopen(
-        urllib.request.Request("https://news.google.com/rss/search?" + params,
-                                headers={"User-Agent": "SurtidoGo-ATH-Research/2.0"}),
-        timeout=15
-    ).read()
-    root = ET.fromstring(xml_text)
-    items = []
-    for item in root.findall("./channel/item")[:20]:
-        source = item.findtext("source")
-        items.append({
-            "title": item.findtext("title"),
-            "url": item.findtext("link"),
-            "published_at": item.findtext("pubDate"),
-            "publisher": source
-        })
-    return {"query": query, "result_count": len(items), "items": items,
-            "limitations": ["Agregador de noticias; revisar la fuente original.",
-                            "Una noticia o titular no demuestra que el evento haya ocurrido ni su impacto en precio."]}
-
+    queries = [
+        f'"{project_name}" "{symbol}" crypto when:30d',
+        f'"{project_name}" "{symbol}" (unlock OR vesting OR tokenomics OR audit OR exploit) when:90d'
+    ]
+    unique = {}
+    for query in queries:
+        params = urllib.parse.urlencode({"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"})
+        req = urllib.request.Request(
+            "https://news.google.com/rss/search?" + params,
+            headers={"User-Agent": "SurtidoGo-ATH-Research/2.0"}
+        )
+        with urllib.request.urlopen(req, timeout=15) as response:
+            root = ET.fromstring(response.read())
+        for item in root.findall("./channel/item")[:20]:
+            url = item.findtext("link")
+            if not url:
+                continue
+            unique[url] = {
+                "title": item.findtext("title"),
+                "url": url,
+                "published_at": item.findtext("pubDate"),
+                "publisher": item.findtext("source"),
+                "matched_query": query
+            }
+    items = list(unique.values())
+    items.sort(key=lambda x: x.get("published_at") or "", reverse=True)
+    return {
+        "queries": queries,
+        "result_count": len(items),
+        "items": items[:30],
+        "limitations": ["Agregador de noticias; revisar la fuente original.",
+                        "La consulta específica busca unlocks, vesting, tokenomics y seguridad, pero no sustituye un calendario oficial.",
+                        "Una noticia o titular no demuestra que el evento haya ocurrido ni su impacto en precio."]
+    }
 
 def cryptopanic_news(symbol):
     token = os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip()
