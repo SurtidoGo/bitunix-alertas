@@ -441,10 +441,14 @@ def compare_supply_to_project_max(total_supply, max_supply):
 
 def google_news_rss(project_name, symbol):
     queries = [
-        f'"{project_name}" "{symbol}" crypto when:30d',
-        f'"{project_name}" "{symbol}" (unlock OR vesting OR tokenomics OR audit OR exploit) when:90d',
-        f'"{project_name}" "{symbol}" unlock January when:90d',
-        f'"{project_name}" "{symbol}" (liquidity OR reserves OR withdrawals OR pool OR concentration) when:7d'
+        # Search the project name and ticker independently: requiring both in
+        # every query silently misses valid headlines that mention only one.
+        f'"{project_name}" crypto when:30d',
+        f'"{symbol}" crypto when:30d',
+        f'"{project_name}" (unlock OR vesting OR tokenomics OR audit OR exploit OR liquidity OR reserves OR withdrawal) when:90d',
+        f'"{symbol}" (unlock OR vesting OR tokenomics OR audit OR exploit OR liquidity OR reserves OR withdrawal) when:90d',
+        f'"{project_name}" unlock January when:90d',
+        f'"{symbol}" unlock January when:90d'
     ]
     unique = {}
     for query in queries:
