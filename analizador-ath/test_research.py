@@ -76,12 +76,14 @@ class ResearchTests(unittest.TestCase):
              patch.object(research, "bitunix_market_metadata", side_effect=RuntimeError()), \
              patch.object(research, "dexscreener_search", return_value={}), \
              patch.object(research, "google_news_rss", return_value={}), \
-             patch.object(research, "reddit_search_rss", return_value={}):
+             patch.object(research, "google_news_rss", return_value={}):
             report = research.build_report("UNKNOWNCOIN")
         self.assertNotIn("coingecko", report["sources"])
         self.assertEqual(report["sources"]["defillama"]["status"], "NOT_CONFIGURED")
         self.assertEqual(report["sources"]["cryptopanic_news"]["status"], "NOT_CONFIGURED")
         self.assertEqual(report["project_identity"]["status"], "UNVERIFIED_SYMBOL_ONLY")
+        self.assertEqual(report["sources"]["social_mentions"]["status"], "NOT_INTEGRATED")
+        self.assertEqual(report["social_risk_flags"]["status"], "SOCIAL_SOURCE_NOT_INTEGRATED")
 
     def test_magma_registry_contains_primary_source_identity_and_defillama_slug(self):
         asset = research.registry_asset("MAGMAUSDT")
@@ -113,7 +115,6 @@ class ResearchTests(unittest.TestCase):
              patch.object(research, "sui_coin_metadata", return_value={}), \
              patch.object(research, "defillama_protocol", return_value={}), \
              patch.object(research, "google_news_rss", return_value={}), \
-             patch.object(research, "reddit_search_rss", return_value={}), \
              patch.object(research, "cryptopanic_news", return_value={}):
             report = research.build_report("MAGMAUSDT", reference_price=3.5)
         self.assertEqual(report["project_identity"]["status"],
@@ -208,22 +209,6 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["onchain_supply_as_pct_of_project_max"], 95.0)
         over = research.compare_supply_to_project_max(1100000000, 1000000000)
         self.assertEqual(over["status"], "EXCEEDS_PROJECT_CLAIM")
-
-    def test_reddit_rss_parses_project_mentions_and_flags_risk_terms(self):
-        xml = b"""<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom'>
-        <entry><title>Magma Finance discussion: unlock concerns</title>
-        <link href='https://reddit.com/r/example/1'/><updated>2027-01-01T10:00:00+00:00</updated>
-        <author><name>trader1</name></author></entry>
-        <entry><title>Unrelated project scam</title>
-        <link href='https://reddit.com/r/example/2'/><updated>2027-01-01T09:00:00+00:00</updated>
-        <author><name>trader2</name></author></entry>
-        </feed>"""
-        with patch.object(research.urllib.request, "urlopen", return_value=io.BytesIO(xml)):
-            result = research.reddit_search_rss("Magma Finance", "MAGMA")
-        self.assertEqual(result["result_count"], 1)
-        self.assertEqual(result["items"][0]["author"], "trader1")
-        flags = research.extract_social_risk_flags({"status": "OK", "data": result})
-        self.assertEqual(flags["status"], "COMMUNITY_RISK_MENTIONS_FOUND_REQUIRES_VERIFICATION")
 
     def test_google_news_rss_parses_title_date_and_publisher(self):
         xml = b"""<?xml version='1.0'?><rss><channel>
