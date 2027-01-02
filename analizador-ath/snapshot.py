@@ -757,7 +757,8 @@ def optional_market_source(fn):
     try:
         return {"status": "OK", "data": fn()}
     except Exception as exc:
-        return {"status": "UNAVAILABLE", "error": type(exc).__name__}
+        return {"status": "UNAVAILABLE", "error": type(exc).__name__,
+                "detail": str(exc)[:240]}
 
 
 def funding_context(symbol):
