@@ -7,6 +7,7 @@ on:
       - "analizador-ath/trending.py"
       - "analizador-ath/snapshot.py"
       - "analizador-ath/test_snapshot.py"
+      - "analizador-ath/test_trending.py"
       - ".github/workflows/analizador-ath-trending.yml"
   workflow_dispatch:
     inputs:
