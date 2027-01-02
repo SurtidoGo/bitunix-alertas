@@ -130,7 +130,11 @@ def build_report(symbol, chain=None, contract=None, coingecko_id=None, defillama
         report["sources"]["defillama"] = safe_call(lambda: defillama_protocol(defillama_slug))
     else:
         report["sources"]["defillama"] = {"status": "NOT_CONFIGURED", "note": "Falta slug exacto del protocolo; no asociar por ticker."}
-    report["sources"]["cryptopanic_news"] = safe_call(lambda: cryptopanic_news(symbol))
+    if os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip():
+        report["sources"]["cryptopanic_news"] = safe_call(lambda: cryptopanic_news(symbol))
+    else:
+        report["sources"]["cryptopanic_news"] = {"status": "NOT_CONFIGURED",
+            "note": "CryptoPanic requiere auth_token; configura CRYPTOPANIC_AUTH_TOKEN como GitHub Secret."}
     report["limitations"] = [
         "Coincidencias por ticker son candidatos y pueden pertenecer a otro activo.",
         "Los datos DEX no describen necesariamente el contrato perpetuo de Bitunix.",
