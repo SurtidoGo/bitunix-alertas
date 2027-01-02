@@ -45,6 +45,7 @@ jobs:
       CONTRACT: ${{ inputs.contract || '' }}
       DEFILLAMA_SLUG: ${{ inputs.defillama_slug || '' }}
       CRYPTOPANIC_AUTH_TOKEN: ${{ secrets.CRYPTOPANIC_AUTH_TOKEN }}
+      X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
     steps:
       - name: Checkout módulo ATH
         uses: actions/checkout@v4
