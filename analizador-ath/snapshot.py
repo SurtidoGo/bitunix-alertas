@@ -762,10 +762,19 @@ def optional_market_source(fn):
 
 
 def funding_context(symbol):
-    current_rows = get_json("/api/v1/futures/market/funding_rate", {"symbol": symbol})
-    if not isinstance(current_rows, list) or not current_rows:
-        raise DataError("FUNDING_RATE_NOT_RETURNED")
-    current = current_rows[0]
+    current_source = "SINGLE_SYMBOL_ENDPOINT"
+    try:
+        current_rows = get_json("/api/v1/futures/market/funding_rate", {"symbol": symbol})
+    except Exception:
+        current_rows = []
+    current = next((x for x in current_rows if x.get("symbol") == symbol), None) if isinstance(current_rows, list) else None
+    if current is None:
+        current_source = "BATCH_ENDPOINT_FALLBACK"
+        batch_rows = get_json("/api/v1/futures/market/funding_rate/batch", {})
+        batch_rows = batch_rows if isinstance(batch_rows, list) else []
+        current = next((x for x in batch_rows if x.get("symbol") == symbol), None)
+    if current is None:
+        raise DataError("FUNDING_RATE_NOT_RETURNED_FOR_SYMBOL")
     history_status = "OK"
     try:
         history = get_json("/api/v1/futures/market/get_funding_rate_history", {"symbol": symbol, "limit": 20})
@@ -798,6 +807,7 @@ def funding_context(symbol):
         extremity = "LOW"
     return {
         "symbol": symbol,
+        "current_rate_source": current_source,
         "current_funding_rate": rate,
         "current_funding_rate_pct": round(rate * 100, 5),
         "current_funding_rate_bps": round(rate * 10000, 3),
