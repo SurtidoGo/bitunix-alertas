@@ -93,6 +93,30 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result["breakout_retest"]["status"], "CONFIRMED")
         self.assertGreaterEqual(result["breakout_retest"]["breakout_relative_volume"], 1.5)
 
+    def test_funding_context_uses_current_rate_and_history_without_claiming_long_short_ratio(self):
+        current = [{"symbol": "MAGMAUSDT", "fundingRate": "0.0012",
+                    "fundingInterval": 8, "nextFundingTime": "1800000000000",
+                    "markPrice": "3.5", "indexPrice": "3.49", "lastPrice": "3.51"}]
+        history = [{"fundingRate": "0.0004", "fundingTime": "1799990000000"},
+                   {"fundingRate": "0.0008", "fundingTime": "1799995000000"}]
+        with patch.object(ath, "get_json", side_effect=[current, history]):
+            result = ath.funding_context("MAGMAUSDT")
+        self.assertEqual(result["positioning_proxy"], "LONGS_PAY_SHORTS")
+        self.assertEqual(result["extremity_heuristic"], "HIGH_POSITIVE")
+        self.assertEqual(result["history_count"], 2)
+        self.assertIn("not a ratio", " ".join(result["limitations"]).lower())
+
+    def test_order_book_context_calculates_spread_and_depth_imbalance(self):
+        book = {
+            "asks": [[100.1, 5], [100.5, 10]],
+            "bids": [[99.9, 10], [99.5, 5]]
+        }
+        with patch.object(ath, "get_json", return_value=book):
+            result = ath.order_book_context("MAGMAUSDT")
+        self.assertAlmostEqual(result["spread_pct"], 0.2, places=4)
+        self.assertEqual(result["depth_by_band"]["0.1_pct"]["side"], "BID_DEPTH_DOMINANT")
+        self.assertGreater(result["depth_by_band"]["0.1_pct"]["imbalance"], 0)
+
     def test_trade_flow_snapshot_aggregates_reported_buy_sell_sides(self):
         trades = []
         for i in range(15):
