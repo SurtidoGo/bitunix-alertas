@@ -75,7 +75,6 @@ class ResearchTests(unittest.TestCase):
         with patch.dict(research.os.environ, {}, clear=True), \
              patch.object(research, "bitunix_market_metadata", side_effect=RuntimeError()), \
              patch.object(research, "dexscreener_search", return_value={}), \
-             patch.object(research, "google_news_rss", return_value={}), \
              patch.object(research, "google_news_rss", return_value={}):
             report = research.build_report("UNKNOWNCOIN")
         self.assertNotIn("coingecko", report["sources"])
