@@ -174,6 +174,27 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("graphql.mainnet.sui.io", request.call_args.args[0])
         self.assertIn("coinMetadata", request.call_args.args[1]["query"])
 
+    def test_valuation_context_compares_market_cap_and_protocol_tvl_with_caveat(self):
+        dex = {"status": "OK", "data": {"pairs": [
+            {"url": "https://dex.example/pool", "liquidity_usd": 1000000,
+             "market_cap_usd": "600000000", "fdv_usd": "3000000000"}
+        ]}}
+        llama = {"status": "OK", "data": {"current_tvl_usd": 1500000}}
+        result = research.build_valuation_context(dex, llama)
+        self.assertEqual(result["market_cap_to_protocol_tvl_multiple"], 400.0)
+        self.assertEqual(result["fdv_to_protocol_tvl_multiple"], 2000.0)
+        self.assertIn("no es por sí solo", result["interpretation"])
+
+    def test_news_risk_flags_surface_unlock_and_manipulation_headlines(self):
+        source = {"status": "OK", "data": {"items": [
+            {"title": "Magma token unlock schedule", "url": "https://example.com/unlock"},
+            {"title": "Magma Finance manipulation concerns", "url": "https://example.com/risk"},
+            {"title": "General market update", "url": "https://example.com/market"}
+        ]}}
+        result = research.extract_news_risk_flags(source)
+        self.assertEqual(len(result["unlock_mentions"]), 1)
+        self.assertEqual(len(result["security_or_manipulation_mentions"]), 1)
+
     def test_onchain_total_supply_is_compared_with_project_stated_max(self):
         result = research.compare_supply_to_project_max(950000000, 1000000000)
         self.assertEqual(result["status"], "WITHIN_PROJECT_CLAIM")
