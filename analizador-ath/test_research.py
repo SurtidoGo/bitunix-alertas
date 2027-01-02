@@ -75,8 +75,7 @@ class ResearchTests(unittest.TestCase):
         with patch.dict(research.os.environ, {}, clear=True), \
              patch.object(research, "bitunix_market_metadata", side_effect=RuntimeError()), \
              patch.object(research, "dexscreener_search", return_value={}), \
-             patch.object(research, "google_news_rss", return_value={}), \
-             patch.object(research, "cryptopanic_news", return_value={"status": "NOT_CONFIGURED"}):
+             patch.object(research, "google_news_rss", return_value={}):
             report = research.build_report("UNKNOWNCOIN")
         self.assertNotIn("coingecko", report["sources"])
         self.assertEqual(report["sources"]["defillama"]["status"], "NOT_CONFIGURED")
@@ -104,7 +103,7 @@ class ResearchTests(unittest.TestCase):
 
     def test_registered_identity_requires_matching_bitunix_base(self):
         with patch.object(research, "bitunix_market_metadata", return_value={
-                "status": "OK", "data": {"base": "MAGMA", "quote": "USDT"}}), \
+                "base": "MAGMA", "quote": "USDT"}), \
              patch.object(research, "dexscreener_search", return_value={}), \
              patch.object(research, "dexscreener_contract", return_value={}), \
              patch.object(research, "sui_coin_metadata", return_value={}), \
@@ -148,7 +147,7 @@ class ResearchTests(unittest.TestCase):
 
     def test_custom_contract_does_not_inherit_curated_registry_evidence(self):
         with patch.object(research, "bitunix_market_metadata", return_value={
-                "status": "OK", "data": {"base": "MAGMA", "quote": "USDT"}}), \
+                "base": "MAGMA", "quote": "USDT"}), \
              patch.object(research, "dexscreener_search", return_value={}), \
              patch.object(research, "dexscreener_contract", return_value={}), \
              patch.object(research, "sui_coin_metadata", return_value={}), \
