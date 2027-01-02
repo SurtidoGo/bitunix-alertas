@@ -753,6 +753,121 @@ def aggregate_trade_flow(trades, sample_seconds):
     }
 
 
+def optional_market_source(fn):
+    try:
+        return {"status": "OK", "data": fn()}
+    except Exception as exc:
+        return {"status": "UNAVAILABLE", "error": type(exc).__name__}
+
+
+def funding_context(symbol):
+    current_rows = get_json("/api/v1/futures/market/funding_rate", {"symbol": symbol})
+    if not isinstance(current_rows, list) or not current_rows:
+        raise DataError("FUNDING_RATE_NOT_RETURNED")
+    current = current_rows[0]
+    history = get_json("/api/v1/futures/market/get_funding_rate_history", {"symbol": symbol, "limit": 20})
+    history = history if isinstance(history, list) else []
+    parsed = []
+    for row in history:
+        try:
+            rate = float(row["fundingRate"])
+            timestamp = int(row["fundingTime"])
+            if math.isfinite(rate):
+                parsed.append({"funding_rate": rate, "funding_time_ms": timestamp})
+        except (KeyError, TypeError, ValueError):
+            continue
+    parsed.sort(key=lambda x: x["funding_time_ms"])
+    rate = float(current["fundingRate"])
+    if not math.isfinite(rate):
+        raise DataError("INVALID_FUNDING_RATE")
+    interval = int(current.get("fundingInterval") or 0)
+    history_rates = [x["funding_rate"] for x in parsed]
+    if rate >= 0.001:
+        extremity = "HIGH_POSITIVE"
+    elif rate <= -0.001:
+        extremity = "HIGH_NEGATIVE"
+    elif abs(rate) >= 0.0003:
+        extremity = "MODERATE"
+    else:
+        extremity = "LOW"
+    return {
+        "symbol": symbol,
+        "current_funding_rate": rate,
+        "current_funding_rate_pct": round(rate * 100, 5),
+        "current_funding_rate_bps": round(rate * 10000, 3),
+        "funding_interval_hours": interval,
+        "next_funding_time_utc": datetime.fromtimestamp(
+            int(current["nextFundingTime"]) / 1000, timezone.utc
+        ).isoformat() if current.get("nextFundingTime") else None,
+        "mark_price": current.get("markPrice"),
+        "index_price": current.get("indexPrice"),
+        "last_price": current.get("lastPrice"),
+        "positioning_proxy": "LONGS_PAY_SHORTS" if rate > 0 else "SHORTS_PAY_LONGS" if rate < 0 else "NEUTRAL",
+        "extremity_heuristic": extremity,
+        "history_count": len(parsed),
+        "history_average_rate": round(statistics.mean(history_rates), 8) if history_rates else None,
+        "history_min_rate": min(history_rates) if history_rates else None,
+        "history_max_rate": max(history_rates) if history_rates else None,
+        "history": parsed[-20:],
+        "limitations": [
+            "Funding es un proxy de coste/desequilibrio del posicionamiento en perpetuos, no un ratio real de cuentas long/short.",
+            "El rate actual puede ser estimado hasta la liquidación; usar fundingInterval y nextFundingTime del contrato.",
+            "Funding no es señal de entrada autónoma y puede cambiar rápidamente."
+        ]
+    }
+
+
+def order_book_context(symbol):
+    data = get_json("/api/v1/futures/market/depth", {"symbol": symbol, "limit": "50"})
+    asks, bids = data.get("asks") or [], data.get("bids") or []
+    parsed_asks, parsed_bids = [], []
+    for row in asks:
+        try:
+            price, quantity = float(row[0]), float(row[1])
+            if price > 0 and quantity >= 0 and math.isfinite(price) and math.isfinite(quantity):
+                parsed_asks.append((price, quantity))
+        except (TypeError, ValueError, IndexError):
+            continue
+    for row in bids:
+        try:
+            price, quantity = float(row[0]), float(row[1])
+            if price > 0 and quantity >= 0 and math.isfinite(price) and math.isfinite(quantity):
+                parsed_bids.append((price, quantity))
+        except (TypeError, ValueError, IndexError):
+            continue
+    if not parsed_asks or not parsed_bids:
+        raise DataError("ORDER_BOOK_SIDE_MISSING")
+    best_ask = min(x[0] for x in parsed_asks)
+    best_bid = max(x[0] for x in parsed_bids)
+    mid = (best_ask + best_bid) / 2
+    if mid <= 0 or best_ask < best_bid:
+        raise DataError("ORDER_BOOK_CROSSED_OR_INVALID")
+    bands = {}
+    for band in (0.001, 0.01):
+        bid_notional = sum(price * qty for price, qty in parsed_bids if price >= mid * (1 - band))
+        ask_notional = sum(price * qty for price, qty in parsed_asks if price <= mid * (1 + band))
+        total = bid_notional + ask_notional
+        bands[f"{band * 100:g}_pct"] = {
+            "bid_notional_usdt": round(bid_notional, 2),
+            "ask_notional_usdt": round(ask_notional, 2),
+            "total_notional_usdt": round(total, 2),
+            "imbalance": round((bid_notional - ask_notional) / total, 4) if total else None,
+            "side": "BID_DEPTH_DOMINANT" if bid_notional > ask_notional * 1.2 else
+                    "ASK_DEPTH_DOMINANT" if ask_notional > bid_notional * 1.2 else "BALANCED"
+        }
+    return {
+        "symbol": symbol, "best_bid": best_bid, "best_ask": best_ask,
+        "mid_price": mid, "spread_pct": round((best_ask - best_bid) / mid * 100, 5),
+        "levels_received": {"bids": len(parsed_bids), "asks": len(parsed_asks)},
+        "depth_by_band": bands,
+        "limitations": [
+            "Es una instantánea del libro, no liquidez garantizada; las órdenes pueden cancelarse antes de ejecutarse.",
+            "La profundidad de Bitunix no representa la liquidez spot global ni la profundidad de otros exchanges.",
+            "Desequilibrio del libro no es por sí solo señal de compra/venta."
+        ]
+    }
+
+
 def capture_public_trade_flow(symbol, duration_seconds=12):
     """Best-effort public trade stream snapshot; failure never invalidates OHLCV analysis."""
     try:
@@ -850,6 +965,18 @@ def main():
             raise DataError("Ticker Bitunix sin lastPrice/markPrice válido.")
         result["ticker_snapshot_at"] = datetime.fromtimestamp(ticker_snapshot_ms / 1000, timezone.utc).isoformat()
         result["trade_flow_snapshot"] = capture_public_trade_flow(symbol, duration_seconds=12)
+        result["derivatives_context"] = {
+            "funding": optional_market_source(lambda: funding_context(symbol)),
+            "order_book": optional_market_source(lambda: order_book_context(symbol)),
+            "open_interest": {
+                "status": "NOT_INTEGRATED",
+                "note": "No se estima open interest a partir del volumen; requiere una fuente pública documentada."
+            }
+        }
+        if result["derivatives_context"]["funding"].get("status") != "OK":
+            result["warnings"].append("Funding rate no disponible; no se usa como proxy de posicionamiento.")
+        if result["derivatives_context"]["order_book"].get("status") != "OK":
+            result["warnings"].append("Libro de órdenes no disponible; profundidad y spread no se han podido verificar.")
         if result["trade_flow_snapshot"].get("status") != "OK":
             result["warnings"].append(
                 "La muestra de operaciones públicas no alcanzó el mínimo de calidad o no estuvo disponible; "
