@@ -584,12 +584,18 @@ def make_plan(structures, trends, vol, vol_1h=None):
     price = s15["last_price"]
     nearest_support = s1["supports"][0] if s1["supports"] else None
     nearest_resistance = s1["resistances"][0] if s1["resistances"] else None
-    aligned = (
+    directional_aligned = (
         trends["1d"]["state"] == "BULLISH" and trends["4h"]["state"] == "BULLISH" and
         trends["1d"].get("macd_state") == "BULLISH" and
         trends["4h"].get("macd_state") == "BULLISH" and
         trends["1d"].get("macd_signal_state") == "BULLISH" and
         trends["4h"].get("macd_signal_state") == "BULLISH"
+    )
+    daily_extension_pct = trends["1d"].get("price_vs_sma20_pct")
+    four_hour_extension_pct = trends["4h"].get("price_vs_sma20_pct")
+    is_overextended = (
+        (daily_extension_pct is not None and daily_extension_pct > 20) or
+        (four_hour_extension_pct is not None and four_hour_extension_pct > 10)
     )
     swing = vol.get("swing_volume_analysis", {})
     pullback_contracting = (
@@ -603,7 +609,15 @@ def make_plan(structures, trends, vol, vol_1h=None):
     higher_tf_volume_state = vol_1h.get("volume_state_proxy", "UNAVAILABLE")
     higher_tf_volume_not_bearish = higher_tf_volume_state != "NEGATIVE_PARTICIPATION_PROXY"
     plan = {
-        "bias": "LONG" if aligned else "MIXED_OR_NO_LONG_BIAS",
+        "bias": "LONG" if directional_aligned else "MIXED_OR_NO_LONG_BIAS",
+        "extension_guard": {
+            "is_overextended": is_overextended,
+            "daily_price_vs_sma20_pct": daily_extension_pct,
+            "daily_limit_pct": 20,
+            "four_hour_price_vs_sma20_pct": four_hour_extension_pct,
+            "four_hour_limit_pct": 10,
+            "method": "Heuristic anti-chasing filter; not a valuation measure."
+        },
         "decision": "WAIT",
         "actionability": "NOT_ACTIONABLE_WAITING_FOR_CONFIRMATION",
         "entry_zone_role": "CONDITIONAL_REFERENCE_NOT_AN_ENTRY",
@@ -615,6 +629,7 @@ def make_plan(structures, trends, vol, vol_1h=None):
             "El soporte debe ser probado y defendido; exigir cierre 15m de recuperación con volumen relativo y avance de precio.",
             "Para ruptura: exigir cierre por encima de resistencia con volumen relativo; preferir retest y confirmación, no perseguir la vela.",
             "Exigir estructura y MACD 1D/4H alineados; el MACD no es una señal autónoma.",
+            "No perseguir precio si está más de 20% sobre SMA20 diaria o 10% sobre SMA20 4H; esperar retroceso.",
             "No entrar si 1D/4H pierden alineación, la zona se invalida o el precio queda extendido."
         ],
         "volume_evidence": {
@@ -627,8 +642,13 @@ def make_plan(structures, trends, vol, vol_1h=None):
         },
         "reason": "No hay confirmación suficiente para recomendar entrada inmediata."
     }
-    if not aligned:
+    if not directional_aligned:
         plan["reason"] = "1D/4H no tienen estructura y MACD simultáneamente alcistas; no proponer compra por defecto."
+        return plan
+    if is_overextended:
+        plan["decision"] = "WAIT_PULLBACK"
+        plan["actionability"] = "NOT_ACTIONABLE_OVEREXTENDED_WAITING_FOR_PULLBACK"
+        plan["reason"] = "Precio demasiado separado de SMA20 en 1D o 4H; esperar retroceso y nueva confirmación, no perseguir."
         return plan
     if not nearest_support:
         plan["reason"] = "No se identificó soporte 1H cercano con pivotes suficientes."
