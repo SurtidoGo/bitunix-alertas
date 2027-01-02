@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
+from email.utils import parsedate_to_datetime
 
 BITUNIX_BASE = "https://fapi.bitunix.com"
 SUI_GRAPHQL = os.getenv("SUI_GRAPHQL_URL", "https://graphql.mainnet.sui.io/graphql")
@@ -344,7 +345,8 @@ def compare_supply_to_project_max(total_supply, max_supply):
 def google_news_rss(project_name, symbol):
     queries = [
         f'"{project_name}" "{symbol}" crypto when:30d',
-        f'"{project_name}" "{symbol}" (unlock OR vesting OR tokenomics OR audit OR exploit) when:90d'
+        f'"{project_name}" "{symbol}" (unlock OR vesting OR tokenomics OR audit OR exploit) when:90d',
+        f'"{project_name}" "{symbol}" unlock January when:90d'
     ]
     unique = {}
     for query in queries:
@@ -372,7 +374,12 @@ def google_news_rss(project_name, symbol):
                 "relevance": "PROJECT_NAME_MATCH" if project_match else "TICKER_ONLY_REVIEW"
             }
     items = list(unique.values())
-    items.sort(key=lambda x: x.get("published_at") or "", reverse=True)
+    def publication_timestamp(item):
+        try:
+            return parsedate_to_datetime(item.get("published_at") or "").timestamp()
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    items.sort(key=publication_timestamp, reverse=True)
     return {
         "queries": queries,
         "result_count": len(items),
