@@ -44,6 +44,17 @@
       }
     ],
     "registry_status": "CURATED_FROM_PRIMARY_SOURCES",
-    "mapping_warning": "This registry maps the MAGMA ticker to a project token using independent primary references. Bitunix trading_pairs confirms the futures base symbol but does not publish a blockchain contract address, so this is not direct Bitunix contract attestation."
+    "mapping_warning": "This registry maps the MAGMA ticker to a project token using independent primary references. Bitunix trading_pairs confirms the futures base symbol but does not publish a blockchain contract address, so this is not direct Bitunix contract attestation.",
+    "project_tokenomics_claims": {
+      "max_supply_tokens": 1000000000,
+      "supply_claim": "Fixed maximum supply of 1,000,000,000 MAGMA (project-published claim).",
+      "utilities": [
+        "governance",
+        "liquidity-provider incentives",
+        "loyalty tiers and access"
+      ],
+      "source": "https://magma-finance-1.gitbook.io/magma-finance/tokenomics/introducing-usdmagma",
+      "verification_note": "Compare against Sui GraphQL on-chain total supply. This does not reveal circulating supply, vesting wallets or actual holder concentration."
+    }
   }
 }
