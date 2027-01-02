@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Discover and analyze Bitunix USDT perpetual trending candidates using public endpoints."""
-# Scanner version: 1.2.0
+# Scanner version: 1.2.1
 import argparse
 import json
 import math
@@ -54,7 +54,7 @@ def is_commodity_contract(symbol, pair):
         return True, "commodity_metadata"
     return False, None
 
-def discover_candidates(limit=20, universe=100):
+def discover_candidates(limit=20, universe=250):
     # Public Bitunix endpoints; no API key or account access is used.
     from snapshot import get_json
 
@@ -68,7 +68,7 @@ def discover_candidates(limit=20, universe=100):
         if isinstance(row, dict)
     }
     candidates = []
-    excluded_commodities = 0
+    excluded_commodities = []
     for row in tickers:
         if not isinstance(row, dict):
             continue
@@ -78,9 +78,9 @@ def discover_candidates(limit=20, universe=100):
             continue
         if str(pair.get("symbolStatus", "OPEN")).upper() != "OPEN":
             continue
-        commodity, _ = is_commodity_contract(symbol, pair)
+        commodity, commodity_reason = is_commodity_contract(symbol, pair)
         if commodity:
-            excluded_commodities += 1
+            excluded_commodities.append({"symbol": symbol, "reason": commodity_reason})
             continue
         last = as_float(row.get("lastPrice") or row.get("last") or row.get("markPrice"))
         opened = as_float(row.get("open"))
@@ -103,7 +103,7 @@ def discover_candidates(limit=20, universe=100):
             "score": round(score, 6),
             "momentum_side": "POSITIVE" if change_pct > 0 else "NEGATIVE" if change_pct < 0 else "FLAT",
             "long_momentum_eligible": change_pct > 0,
-            "ranking_method": "positive_change_24h_pct * log10(quoteVol_24h_USDT + 1); negative movers are fallback/context only"
+            "ranking_method": "positive_change_24h_pct * log10(quoteVol_24h_USDT + 1); negative and flat movers are excluded"
         })
     # Restrict to the most liquid universe first, then rank by movement x liquidity.
     liquid = sorted(candidates, key=lambda x: x["quote_volume_24h_usdt"], reverse=True)[:max(limit, universe)]
@@ -177,7 +177,7 @@ def main():
     parser.add_argument("--limit", type=int, default=20)
     parser.add_argument("--days", type=int, default=7)
     parser.add_argument("--out", default="ath_trending.json")
-    parser.add_argument("--universe", type=int, default=100)
+    parser.add_argument("--universe", type=int, default=250)
     parser.add_argument("--pause", type=float, default=0.25)
     args = parser.parse_args()
     if not 1 <= args.limit <= 50 or not 2 <= args.days <= 30 or args.universe < args.limit:
@@ -224,10 +224,12 @@ def main():
             "liquid_universe_considered": liquid_count,
             "requested_top": args.limit,
             "analyzed": len(results),
-            "ranking_method": "Top liquid universe by 24h quoteVol, then positive 24h price change % * log10(24h quoteVol USDT + 1); negative movers are fallback/context only. Heuristic ranking, not probability.",
+            "ranking_method": "Top liquid universe by 24h quoteVol, then positive 24h price change % * log10(24h quoteVol USDT + 1). Negative and flat movers are excluded. Heuristic ranking, not probability.",
             "positive_momentum_candidates": sum(1 for x in results if x.get("long_momentum_eligible")),
             "negative_or_flat_fallbacks": 0,
-            "commodity_contracts_excluded": excluded_commodities,
+            "requested_liquid_universe": args.universe,
+            "commodity_contracts_excluded": len(excluded_commodities),
+            "excluded_commodity_symbols": excluded_commodities,
             "positive_momentum_in_liquid_universe": positive_in_liquid
         },
         "settings": {"history_days": args.days, "timeframes": ["15m", "1h", "4h", "1d"]},
