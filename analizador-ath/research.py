@@ -364,7 +364,13 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
     else:
         report["sources"]["defillama"] = {"status": "NOT_CONFIGURED", "note": "Falta slug exacto del protocolo; no asociar por ticker."}
     report["sources"]["google_news_rss"] = safe_call(lambda: google_news_rss(project_name, base))
-    report["sources"]["cryptopanic_news"] = safe_call(lambda: cryptopanic_news(base))
+    if os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip():
+        report["sources"]["cryptopanic_news"] = safe_call(lambda: cryptopanic_news(base))
+    else:
+        report["sources"]["cryptopanic_news"] = {
+            "status": "NOT_CONFIGURED",
+            "note": "CryptoPanic requiere auth_token; configura CRYPTOPANIC_AUTH_TOKEN como GitHub Secret."
+        }
     report["known_project_references"] = registry.get("project_references", []) if registry_mapping_matches else []
     report["known_audit_references"] = registry.get("audit_references", []) if registry_mapping_matches else []
     report["not_yet_verified"] = [
