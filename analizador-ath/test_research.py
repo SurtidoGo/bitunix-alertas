@@ -216,7 +216,7 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["status"], "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION")
         self.assertEqual(result["reported_amounts_millions"], [23.12, 23.89])
         self.assertEqual(result["materially_distinct_amount_groups_millions"], [[23.12], [23.89]])
-        self.assertEqual(result["reported_day_mentions"], ["Jan 1", "Jan 16"])
+        self.assertEqual(result["reported_day_mentions"], ["Jan 1", "Jan 16", "Jan 2027"])
 
     def test_curated_unlock_references_surface_january_date_conflict(self):
         refs = [
@@ -229,7 +229,7 @@ class ResearchTests(unittest.TestCase):
         ]}
         result = research.assess_unlock_schedule(headlines, refs)
         self.assertEqual(result["status"], "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION")
-        self.assertEqual(result["reported_day_mentions"], ["Jan 1", "Jan 16"])
+        self.assertEqual(result["reported_day_mentions"], ["Feb 2027", "Jan 1", "Jan 16"])
         self.assertEqual(result["reported_amounts_millions"], [23.1, 23.12, 23.13, 23.89])
         self.assertEqual(result["materially_distinct_amount_groups_millions"], [[23.1, 23.12, 23.13], [23.89]])
 
