@@ -111,7 +111,7 @@ def discover_candidates(limit=20, universe=100):
     # falling/flat assets. If fewer than 20 qualify, report fewer candidates.
     positive = [x for x in liquid if x["long_momentum_eligible"]]
     ranked = sorted(positive, key=lambda x: (x["score"], x["quote_volume_24h_usdt"]), reverse=True)
-    return ranked[:limit], len(candidates), len(liquid), excluded_commodities
+    return ranked[:limit], len(candidates), len(liquid), excluded_commodities, len(positive)
 
 
 def compact_result(candidate, analysis):
@@ -184,7 +184,7 @@ def main():
         parser.error("limit 1-50, days 2-30 y universe >= limit son obligatorios.")
 
     started = datetime.now(timezone.utc)
-    candidates, exchange_count, liquid_count, excluded_commodities = discover_candidates(args.limit, args.universe)
+    candidates, exchange_count, liquid_count, excluded_commodities, positive_in_liquid = discover_candidates(args.limit, args.universe)
     results = []
     for index, candidate in enumerate(candidates, 1):
         symbol = candidate["symbol"]
@@ -228,7 +228,7 @@ def main():
             "positive_momentum_candidates": sum(1 for x in results if x.get("long_momentum_eligible")),
             "negative_or_flat_fallbacks": 0,
             "commodity_contracts_excluded": excluded_commodities,
-            "positive_momentum_in_liquid_universe": sum(1 for x in candidates if x.get("long_momentum_eligible"))
+            "positive_momentum_in_liquid_universe": positive_in_liquid
         },
         "settings": {"history_days": args.days, "timeframes": ["15m", "1h", "4h", "1d"]},
         "results": results,
