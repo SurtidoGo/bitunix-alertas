@@ -107,7 +107,8 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("not the blockchain token contract", result["identity_scope"])
 
     def test_registered_identity_requires_matching_bitunix_base(self):
-        with patch.object(research, "bitunix_market_metadata", return_value={
+        with patch.dict(research.os.environ, {}, clear=True), \
+             patch.object(research, "bitunix_market_metadata", return_value={
                 "base": "MAGMA", "quote": "USDT"}), \
              patch.object(research, "dexscreener_search", return_value={}), \
              patch.object(research, "dexscreener_contract", return_value={}), \
@@ -153,7 +154,8 @@ class ResearchTests(unittest.TestCase):
         self.assertNotIn("tvl", result)
 
     def test_custom_contract_does_not_inherit_curated_registry_evidence(self):
-        with patch.object(research, "bitunix_market_metadata", return_value={
+        with patch.dict(research.os.environ, {}, clear=True), \
+             patch.object(research, "bitunix_market_metadata", return_value={
                 "base": "MAGMA", "quote": "USDT"}), \
              patch.object(research, "dexscreener_search", return_value={}), \
              patch.object(research, "dexscreener_contract", return_value={}), \
