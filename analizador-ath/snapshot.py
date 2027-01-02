@@ -214,6 +214,19 @@ def count_recent_gaps(candles, interval, lookback_bars):
                for i in range(1, len(recent)))
 
 
+def apply_recent_gap_guard(plan, recent_gap_counts):
+    if any(recent_gap_counts.values()):
+        plan["decision"] = "WAIT"
+        plan["actionability"] = "BLOCKED_RECENT_DATA_GAPS"
+        plan["entry_zone"] = None
+        plan["stop_loss_reference"] = None
+        plan["take_profit_1"] = None
+        plan["take_profit_2"] = None
+        plan["invalidation"] = None
+        plan["reason"] = "Hay huecos en velas recientes de 15m/1h/4h; no publicar un plan operativo hasta recuperar continuidad."
+    return plan
+
+
 def _median(values):
     clean = [float(v) for v in values if math.isfinite(float(v)) and float(v) >= 0]
     return statistics.median(clean) if clean else 0.0
@@ -788,17 +801,10 @@ def main():
             "1h_last_6_bars": count_recent_gaps(result["candles"]["1h"], "1h", 6),
             "4h_last_3_bars": count_recent_gaps(result["candles"]["4h"], "4h", 3)
         }
-        result["operational_plan"] = make_plan(structures, trends, vol, volume_by_timeframe["1h"])
-        if any(recent_gap_counts.values()):
-            plan = result["operational_plan"]
-            plan["decision"] = "WAIT"
-            plan["actionability"] = "BLOCKED_RECENT_DATA_GAPS"
-            plan["entry_zone"] = None
-            plan["stop_loss_reference"] = None
-            plan["take_profit_1"] = None
-            plan["take_profit_2"] = None
-            plan["invalidation"] = None
-            plan["reason"] = "Hay huecos en velas recientes de 15m/1h/4h; no publicar un plan operativo hasta recuperar continuidad."
+        result["operational_plan"] = apply_recent_gap_guard(
+            make_plan(structures, trends, vol, volume_by_timeframe["1h"]),
+            recent_gap_counts
+        )
         result["data_quality"] = {
             "candles_by_interval": {tf: len(cs) for tf, cs in result["candles"].items()},
             "missing_interval_count": gap_counts,
