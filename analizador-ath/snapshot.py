@@ -870,6 +870,9 @@ def funding_context(symbol, websocket_price=None, last_price=None):
         "current_funding_rate_pct": round(rate * 100, 5),
         "current_funding_rate_bps": round(rate * 10000, 3),
         "estimated_funding_cost_per_100_usdt_if_rate_unchanged": round(rate * 100, 4),
+        "estimated_cost_by_notional_usdt_if_rate_unchanged": {
+            str(notional): round(rate * notional, 4) for notional in (10, 20, 50, 100)
+        },
         "rate_unit": "fraction per funding settlement; multiply by 100 for percent",
         "funding_interval_hours": interval,
         "next_funding_time_utc": datetime.fromtimestamp(
