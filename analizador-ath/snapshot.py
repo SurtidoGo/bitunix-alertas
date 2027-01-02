@@ -579,7 +579,7 @@ def trend_state(candles):
     }
 
 
-def make_plan(structures, trends, vol, vol_1h=None):
+def make_plan(structures, trends, vol, vol_1h=None, vol_4h=None):
     s1, s15 = structures["1h"], structures["15m"]
     price = s15["last_price"]
     nearest_support = s1["supports"][0] if s1["supports"] else None
@@ -606,8 +606,13 @@ def make_plan(structures, trends, vol, vol_1h=None):
     recovery_confirmed = vol.get("bullish_recovery_confirmed") is True
     breakout_retest_confirmed = vol.get("breakout_retest", {}).get("status") == "CONFIRMED"
     vol_1h = vol_1h or {}
+    vol_4h = vol_4h or {}
     higher_tf_volume_state = vol_1h.get("volume_state_proxy", "UNAVAILABLE")
-    higher_tf_volume_not_bearish = higher_tf_volume_state != "NEGATIVE_PARTICIPATION_PROXY"
+    four_hour_volume_state = vol_4h.get("volume_state_proxy", "UNAVAILABLE")
+    higher_tf_volume_not_bearish = (
+        higher_tf_volume_state != "NEGATIVE_PARTICIPATION_PROXY" and
+        four_hour_volume_state != "NEGATIVE_PARTICIPATION_PROXY"
+    )
     plan = {
         "bias": "LONG" if directional_aligned else "MIXED_OR_NO_LONG_BIAS",
         "extension_guard": {
@@ -627,6 +632,7 @@ def make_plan(structures, trends, vol, vol_1h=None):
             "Primero debe existir un impulso alcista identificable y un retroceso real; no comparar tramos arbitrarios.",
             "El retroceso debe mostrar volumen cotizado decreciente frente al impulso, sin tomarlo como señal suficiente.",
             "El soporte debe ser probado y defendido; exigir cierre 15m de recuperación con volumen relativo y avance de precio.",
+            "No aceptar presión vendedora dominante en los proxies de volumen 1H o 4H.",
             "Para ruptura: exigir cierre por encima de resistencia con volumen relativo; preferir retest y confirmación, no perseguir la vela.",
             "Exigir estructura y MACD 1D/4H alineados; el MACD no es una señal autónoma.",
             "No perseguir precio si está más de 20% sobre SMA20 diaria o 10% sobre SMA20 4H; esperar retroceso.",
@@ -639,6 +645,8 @@ def make_plan(structures, trends, vol, vol_1h=None):
             "volume_state_proxy": vol.get("volume_state_proxy"),
             "effort_vs_result": vol.get("effort_vs_result"),
             "1h_volume_state_proxy": higher_tf_volume_state,
+            "4h_volume_state_proxy": four_hour_volume_state,
+            "higher_timeframe_volume_not_bearish": higher_tf_volume_not_bearish,
         },
         "reason": "No hay confirmación suficiente para recomendar entrada inmediata."
     }
@@ -1084,7 +1092,7 @@ def main():
             "4h_last_3_bars": count_recent_gaps(result["candles"]["4h"], "4h", 3)
         }
         result["operational_plan"] = apply_recent_gap_guard(
-            make_plan(structures, trends, vol, volume_by_timeframe["1h"]),
+            make_plan(structures, trends, vol, volume_by_timeframe["1h"], volume_by_timeframe["4h"]),
             recent_gap_counts
         )
         result["data_quality"] = {
