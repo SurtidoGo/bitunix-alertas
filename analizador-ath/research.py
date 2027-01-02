@@ -24,8 +24,19 @@ def safe_call(fn):
         return {"status": "UNAVAILABLE", "error": type(exc).__name__}
 
 
+def base_asset_symbol(symbol):
+    """Convert a Bitunix quote-settled contract (e.g. MAGMAUSDT) to its base ticker."""
+    value = str(symbol or "").strip().upper().replace("/", "").replace("-", "")
+    for quote in ("USDT", "USDC", "BUSD", "FDUSD", "TUSD", "USD"):
+        if value.endswith(quote) and len(value) > len(quote):
+            return value[:-len(quote)]
+    return value
+
+
 def dexscreener_search(symbol):
-    url = "https://api.dexscreener.com/latest/dex/search?" + urllib.parse.urlencode({"q": symbol})
+    requested_symbol = str(symbol or "").strip().upper()
+    asset_symbol = base_asset_symbol(requested_symbol)
+    url = "https://api.dexscreener.com/latest/dex/search?" + urllib.parse.urlencode({"q": asset_symbol})
     payload = request_json(url)
     pairs = payload.get("pairs") or []
     # Symbol search is candidate discovery only; never claim identity from ticker match.
@@ -33,7 +44,7 @@ def dexscreener_search(symbol):
     for p in pairs:
         base = p.get("baseToken") or {}
         quote = p.get("quoteToken") or {}
-        if str(base.get("symbol", "")).upper() != symbol.upper():
+        if str(base.get("symbol", "")).upper() != asset_symbol:
             continue
         candidates.append({
             "chain_id": p.get("chainId"), "dex_id": p.get("dexId"),
@@ -46,7 +57,9 @@ def dexscreener_search(symbol):
         })
     candidates.sort(key=lambda x: float(x.get("liquidity_usd") or 0), reverse=True)
     return {"identity_status": "UNVERIFIED_SYMBOL_MATCHES",
-            "warning": "Coincidencia de símbolo; no demuestra que sea el mismo activo del contrato perpetuo Bitunix.",
+            "requested_bitunix_symbol": requested_symbol,
+            "searched_base_symbol": asset_symbol,
+            "warning": "Coincidencia de ticker base; no demuestra que sea el mismo activo ni contrato que el perpetuo Bitunix.",
             "candidate_count": len(candidates), "candidates": candidates[:12]}
 
 
