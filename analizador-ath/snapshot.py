@@ -359,6 +359,57 @@ def volume_diagnostics(candles):
             )
         }
 
+    # Detect a recent breakout, a lower-volume retest, and a separate confirmation.
+    breakout_retest = {"status": "NO_RECENT_CONFIRMED_BREAKOUT"}
+    n = len(candles)
+    for i in range(max(20, n - 12), n - 1):
+        prior_window = candles[i-20:i]
+        if len(prior_window) < 20:
+            continue
+        level = max(c["high"] for c in prior_window)
+        base = _median([c["quote_volume"] for c in candles[i-20:i]])
+        breakout_rvol = candles[i]["quote_volume"] / base if base > 0 else 0.0
+        breakout_span = max(candles[i]["high"] - candles[i]["low"], 1e-12)
+        breakout_body = abs(candles[i]["close"] - candles[i]["open"]) / breakout_span
+        breakout_clv = ((candles[i]["close"] - candles[i]["low"]) -
+                        (candles[i]["high"] - candles[i]["close"])) / breakout_span
+        if not (candles[i]["close"] > level and breakout_rvol >= 1.5 and
+                breakout_body >= 0.45 and breakout_clv >= 0.30):
+            continue
+        retest_index = None
+        for j in range(i + 1, min(i + 6, n - 1)):
+            candidate = candles[j]
+            if (candidate["low"] <= level * 1.005 and
+                    candidate["close"] >= level * 0.995 and
+                    candidate["quote_volume"] <= candles[i]["quote_volume"] * 0.85):
+                retest_index = j
+                break
+        if retest_index is None:
+            breakout_retest = {
+                "status": "BREAKOUT_NO_RETEST_YET", "level": level,
+                "breakout_time": candles[i]["time"],
+                "breakout_relative_volume": round(breakout_rvol, 4)
+            }
+            continue
+        retest_candle = candles[retest_index]
+        confirmed = (
+            candles[-1]["close"] > retest_candle["high"] and
+            last_metrics["relative_volume"] is not None and
+            last_metrics["relative_volume"] >= 1.2 and
+            last_metrics["close_location_pct"] >= 65 and
+            candles[-1]["close"] > candles[-1]["open"]
+        )
+        breakout_retest = {
+            "status": "CONFIRMED" if confirmed else "RETEST_HELD_WAIT_CONFIRMATION",
+            "level": level,
+            "breakout_time": candles[i]["time"],
+            "retest_time": retest_candle["time"],
+            "breakout_relative_volume": round(breakout_rvol, 4),
+            "retest_to_breakout_volume_ratio": round(
+                retest_candle["quote_volume"] / max(candles[i]["quote_volume"], 1e-12), 4
+            ),
+            "confirmation_relative_volume": last_metrics["relative_volume"],
+        }
     # A recovery is a candle-close condition, not a live-ticker condition.
     bullish_recovery = bool(
         last["close"] > last["open"] and
@@ -399,6 +450,7 @@ def volume_diagnostics(candles):
         "last_8_candles_down_bar_quote_volume": round(down_bar_volume, 6),
         "effort_vs_result": effort_result,
         "swing_volume_analysis": swing,
+        "breakout_retest": breakout_retest,
         "bullish_recovery_confirmed": bullish_recovery,
         "bearish_recovery_confirmed": bearish_recovery,
         "recent_relative_volume": [
