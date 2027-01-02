@@ -2,7 +2,7 @@ import unittest
 import pandas as pd
 from strategy_filters import (
     filtrar_velas_cerradas, validar_regimen_4h,
-    calidad_accion_precio, nivel_opuesto_mas_cercano,
+    calidad_accion_precio, confirmar_volumen, nivel_opuesto_mas_cercano,
     evaluar_libro_ordenes
 )
 from monitor_ob_retest import _zona_reciente
@@ -18,6 +18,23 @@ class StrategyFilterTests(unittest.TestCase):
 
     def test_unknown_interval_fails_closed(self):
         self.assertIsNone(filtrar_velas_cerradas(pd.DataFrame({"time":[0]}), "2m", 999999))
+
+    def test_short_regime_requires_falling_ema50_and_price_below_ema20(self):
+        df = pd.DataFrame({
+            "ema20": [8]*8, "ema50": [12,11.5,11,10.5,10,9.5,9,8.5],
+            "close": [7]*8
+        })
+        self.assertTrue(validar_regimen_4h(df, "SHORT"))
+        df.loc[7, "close"] = 9
+        self.assertFalse(validar_regimen_4h(df, "SHORT"))
+
+    def test_volume_confirmation_uses_closed_candle_rvol(self):
+        good = pd.DataFrame([{"vol_ratio": 1.25}])
+        weak = pd.DataFrame([{"vol_ratio": 1.10}])
+        self.assertTrue(confirmar_volumen(good, "LONG"))
+        self.assertTrue(confirmar_volumen(good, "SHORT"))
+        self.assertFalse(confirmar_volumen(weak, "LONG"))
+        self.assertFalse(confirmar_volumen(None, "LONG"))
 
     def test_regime_requires_ema50_slope(self):
         df = pd.DataFrame({
