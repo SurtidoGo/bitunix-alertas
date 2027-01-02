@@ -104,7 +104,7 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result["positioning_proxy"], "LONGS_PAY_SHORTS")
         self.assertEqual(result["extremity_heuristic"], "HIGH_POSITIVE")
         self.assertEqual(result["history_count"], 2)
-        self.assertIn("not a ratio", " ".join(result["limitations"]).lower())
+        self.assertIn("ratio real", " ".join(result["limitations"]).lower())
 
     def test_order_book_context_calculates_spread_and_depth_imbalance(self):
         book = {
