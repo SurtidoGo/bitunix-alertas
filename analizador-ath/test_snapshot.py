@@ -106,6 +106,15 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result["history_count"], 2)
         self.assertIn("ratio real", " ".join(result["limitations"]).lower())
 
+    def test_funding_context_keeps_current_rate_when_history_endpoint_fails(self):
+        current = [{"symbol": "MAGMAUSDT", "fundingRate": "-0.0002",
+                    "fundingInterval": 4, "nextFundingTime": "1800000000000"}]
+        with patch.object(ath, "get_json", side_effect=[current, RuntimeError("history down")]):
+            result = ath.funding_context("MAGMAUSDT")
+        self.assertEqual(result["positioning_proxy"], "SHORTS_PAY_LONGS")
+        self.assertEqual(result["history_status"], "UNAVAILABLE")
+        self.assertEqual(result["history_count"], 0)
+
     def test_order_book_context_calculates_spread_and_depth_imbalance(self):
         book = {
             "asks": [[100.1, 5], [100.5, 10]],
