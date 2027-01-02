@@ -65,6 +65,15 @@ class AnalyzerTests(unittest.TestCase):
         result = ath.volume_diagnostics(rows)
         self.assertEqual(result["status"], "INVALID_VOLUME")
 
+    def test_breakout_requires_high_volume_retest_and_follow_through(self):
+        rows = [candle(i, 10, 10.2, 9.8, 10.05, 1000) for i in range(30)]
+        rows.append(candle(30, 10.1, 11.2, 10.0, 11.0, 3000))
+        rows.append(candle(31, 10.25, 10.45, 10.18, 10.3, 1000))
+        rows.append(candle(32, 10.35, 10.7, 10.3, 10.65, 1800))
+        result = ath.volume_diagnostics(rows)
+        self.assertEqual(result["breakout_retest"]["status"], "CONFIRMED")
+        self.assertGreaterEqual(result["breakout_retest"]["breakout_relative_volume"], 1.5)
+
     def test_insufficient_history_does_not_produce_entry(self):
         structures = {
             "4h": {"last_price": 100, "supports": [], "resistances": [], "atr": 1},
