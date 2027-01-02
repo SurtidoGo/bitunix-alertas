@@ -50,4 +50,4 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python main.py
 
-# Run V7 with import checks, closed-candle tests, retest, 1H/4H regime and RVOL gates.
+# Run V7 with import checks, tests, Telegram preflight, 1H/4H regime and RVOL gates.
