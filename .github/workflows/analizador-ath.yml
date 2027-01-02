@@ -18,6 +18,22 @@ on:
         required: true
         default: "7"
         type: string
+      chain:
+        description: "Red exacta del token DEX (opcional)"
+        required: false
+        type: string
+      contract:
+        description: "Contrato exacto del token (opcional)"
+        required: false
+        type: string
+      coingecko_id:
+        description: "CoinGecko ID validado (opcional)"
+        required: false
+        type: string
+      defillama_slug:
+        description: "Slug exacto de protocolo DeFiLlama (opcional)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -29,6 +45,12 @@ jobs:
     env:
       SYMBOL: ${{ inputs.symbol || 'MAGMAUSDT' }}
       DAYS: ${{ inputs.days || '7' }}
+      CHAIN: ${{ inputs.chain || '' }}
+      CONTRACT: ${{ inputs.contract || '' }}
+      COINGECKO_ID: ${{ inputs.coingecko_id || '' }}
+      DEFILLAMA_SLUG: ${{ inputs.defillama_slug || '' }}
+      COINGECKO_DEMO_API_KEY: ${{ secrets.COINGECKO_DEMO_API_KEY }}
+      CRYPTOPANIC_AUTH_TOKEN: ${{ secrets.CRYPTOPANIC_AUTH_TOKEN }}
     steps:
       - name: Checkout módulo ATH
         uses: actions/checkout@v4
@@ -41,16 +63,25 @@ jobs:
       - name: Instalar dependencia WebSocket pública
         run: pip install -r analizador-ath/requirements.txt
       - name: Validar sintaxis
-        run: python -m py_compile analizador-ath/snapshot.py analizador-ath/test_snapshot.py
+        run: python -m py_compile analizador-ath/snapshot.py analizador-ath/research.py analizador-ath/test_snapshot.py analizador-ath/test_research.py
       - name: Ejecutar pruebas
         working-directory: analizador-ath
-        run: python -m unittest -v test_snapshot.py
+        run: python -m unittest -v
       - name: Descargar histórico y calcular estructura Bitunix
         run: python analizador-ath/snapshot.py --symbol "$SYMBOL" --days "$DAYS" --out ath_analysis.json
-      - name: Publicar informe JSON
-        if: always() && hashFiles('ath_analysis.json') != ''
+      - name: Investigar proyecto, token y fuentes externas
+        run: |
+          args=(--symbol "$SYMBOL" --out ath_research.json)
+          if [ -n "$CHAIN" ] && [ -n "$CONTRACT" ]; then args+=(--chain "$CHAIN" --contract "$CONTRACT"); fi
+          if [ -n "$COINGECKO_ID" ]; then args+=(--coingecko-id "$COINGECKO_ID"); fi
+          if [ -n "$DEFILLAMA_SLUG" ]; then args+=(--defillama-slug "$DEFILLAMA_SLUG"); fi
+          python analizador-ath/research.py "${args[@]}"
+      - name: Publicar informes JSON
+        if: always() && (hashFiles('ath_analysis.json') != '' || hashFiles('ath_research.json') != '')
         uses: actions/upload-artifact@v4
         with:
           name: ath-analysis-${{ env.SYMBOL }}-${{ github.run_id }}
-          path: ath_analysis.json
+          path: |
+            ath_analysis.json
+            ath_research.json
           retention-days: 30
