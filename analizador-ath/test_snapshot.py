@@ -94,7 +94,7 @@ class AnalyzerTests(unittest.TestCase):
         self.assertGreaterEqual(result["breakout_retest"]["breakout_relative_volume"], 1.5)
 
     def test_funding_context_uses_current_rate_and_history_without_claiming_long_short_ratio(self):
-        current = [{"symbol": "MAGMAUSDT", "fundingRate": "0.0012",
+        current = [{"symbol": "MAGMAUSDT", "fundingRate": "0.2",
                     "fundingInterval": 8, "nextFundingTime": "1800000000000",
                     "markPrice": "3.5", "indexPrice": "3.49", "lastPrice": "3.51"}]
         history = [{"fundingRate": "0.0004", "fundingTime": "1799990000000"},
@@ -103,10 +103,23 @@ class AnalyzerTests(unittest.TestCase):
             result = ath.funding_context("MAGMAUSDT")
         self.assertEqual(result["positioning_proxy"], "LONGS_PAY_SHORTS")
         self.assertEqual(result["extremity_heuristic"], "HIGH_POSITIVE")
-        self.assertEqual(result["estimated_funding_cost_per_100_usdt_if_rate_unchanged"], 0.12)
-        self.assertEqual(result["estimated_cost_by_notional_usdt_if_rate_unchanged"]["20"], 0.024)
+        self.assertEqual(result["current_funding_rate"], 0.002)
+        self.assertEqual(result["current_funding_rate_pct"], 0.2)
+        self.assertEqual(result["estimated_funding_cost_per_100_usdt_if_rate_unchanged"], 0.2)
+        self.assertEqual(result["estimated_cost_by_notional_usdt_if_rate_unchanged"]["20"], 0.04)
         self.assertEqual(result["history_count"], 2)
         self.assertIn("ratio real", " ".join(result["limitations"]).lower())
+
+    def test_bitunix_funding_percent_is_not_misread_as_decimal_fraction(self):
+        current = [{"symbol": "MAGMAUSDT", "fundingRate": "0.027629",
+                    "fundingInterval": 4, "nextFundingTime": "1800000000000"}]
+        with patch.object(ath, "get_json", side_effect=[current, []]):
+            result = ath.funding_context("MAGMAUSDT")
+        self.assertEqual(result["raw_funding_rate_pct_from_bitunix"], 0.027629)
+        self.assertAlmostEqual(result["current_funding_rate"], 0.00027629)
+        self.assertAlmostEqual(result["current_funding_rate_pct"], 0.027629)
+        self.assertAlmostEqual(result["estimated_funding_cost_per_100_usdt_if_rate_unchanged"], 0.027629)
+        self.assertFalse(result["extremity_heuristic"] == "HIGH_POSITIVE")
 
     def test_funding_context_falls_back_to_batch_endpoint(self):
         batch = [{"symbol": "MAGMAUSDT", "fundingRate": "0.0004",
