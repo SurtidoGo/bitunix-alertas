@@ -65,7 +65,9 @@ jobs:
         run: python analizador-ath/snapshot.py --symbol "$SYMBOL" --days "$DAYS" --out ath_analysis.json
       - name: Investigar proyecto, token y fuentes externas
         run: |
+          reference_price=$(python -c "import json; d=json.load(open('ath_analysis.json')); print(d.get('data_quality', {}).get('ticker_last_price') or '')" 2>/dev/null || true)
           args=(--symbol "$SYMBOL" --out ath_research.json)
+          if [ -n "$reference_price" ]; then args+=(--reference-price "$reference_price"); fi
           if [ -n "$CHAIN" ] && [ -n "$CONTRACT" ]; then args+=(--chain "$CHAIN" --contract "$CONTRACT"); fi
           if [ -n "$DEFILLAMA_SLUG" ]; then args+=(--defillama-slug "$DEFILLAMA_SLUG"); fi
           python analizador-ath/research.py "${args[@]}"
