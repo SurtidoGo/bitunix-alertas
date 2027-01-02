@@ -233,6 +233,17 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["reported_amounts_millions"], [23.1, 23.12, 23.13, 23.89])
         self.assertEqual(result["materially_distinct_amount_groups_millions"], [[23.1, 23.12, 23.13], [23.89]])
 
+    def test_month_year_unlock_dates_are_reported_without_false_date_conflict(self):
+        headlines = {"unlock_mentions": [
+            {"title": "Magma unlock Jan 2027 23.12M tokens"},
+            {"title": "Magma unlock Feb 2027 23.12M tokens"}
+        ]}
+        result = research.assess_unlock_schedule(headlines)
+        self.assertEqual(result["status"], "UNVERIFIED_REPORTS_FOUND")
+        self.assertEqual(result["reported_day_mentions"], ["Feb 2027", "Jan 2027"])
+        self.assertEqual(result["reported_amounts_millions"], [23.12])
+
+
     def test_dex_pool_liquidity_concentration_is_measured_only_across_returned_pools(self):
         source = {"status": "OK", "data": {"pairs": [
             {"url": "https://dex.example/1", "liquidity_usd": 1000000,
