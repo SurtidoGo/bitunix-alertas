@@ -192,15 +192,32 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["fdv_to_protocol_tvl_multiple"], 2000.0)
         self.assertIn("no es por sí solo", result["interpretation"])
 
-    def test_news_risk_flags_surface_unlock_and_manipulation_headlines(self):
+    def test_news_risk_flags_surface_unlock_manipulation_and_liquidity_headlines(self):
         source = {"status": "OK", "data": {"items": [
             {"title": "Magma token unlock schedule", "url": "https://example.com/unlock"},
             {"title": "Magma Finance manipulation concerns", "url": "https://example.com/risk"},
+            {"title": "MAGMA pool reserves fall sharply after liquidity withdrawal", "url": "https://example.com/liquidity"},
             {"title": "General market update", "url": "https://example.com/market"}
         ]}}
         result = research.extract_news_risk_flags(source)
         self.assertEqual(len(result["unlock_mentions"]), 1)
         self.assertEqual(len(result["security_or_manipulation_mentions"]), 1)
+        self.assertEqual(len(result["liquidity_or_concentration_mentions"]), 1)
+
+    def test_dex_pool_liquidity_concentration_is_measured_only_across_returned_pools(self):
+        source = {"status": "OK", "data": {"pairs": [
+            {"url": "https://dex.example/1", "liquidity_usd": 1000000,
+             "volume_to_liquidity_multiple_24h": 0.1},
+            {"url": "https://dex.example/2", "liquidity_usd": 100000,
+             "volume_to_liquidity_multiple_24h": 8},
+            {"url": "https://dex.example/3", "liquidity_usd": 10000,
+             "volume_to_liquidity_multiple_24h": 1}
+        ]}}
+        result = research.build_dex_liquidity_concentration(source)
+        self.assertEqual(result["concentration_status"], "HIGH_SINGLE_POOL_CONCENTRATION")
+        self.assertEqual(result["pools_with_24h_volume_over_5x_liquidity"], 1)
+        self.assertEqual(result["pools_below_25000_usd_liquidity"], 1)
+        self.assertIn("No mide concentración de holders", " ".join(result["limitations"]))
 
     def test_onchain_total_supply_is_compared_with_project_stated_max(self):
         result = research.compare_supply_to_project_max(950000000, 1000000000)
@@ -219,13 +236,14 @@ class ResearchTests(unittest.TestCase):
         <pubDate>Thu, 01 Jan 2027 09:00:00 GMT</pubDate><source>Other News</source></item>
         </channel></rss>"""
         with patch.object(research.urllib.request, "urlopen", side_effect=[
-            io.BytesIO(xml), io.BytesIO(xml), io.BytesIO(xml)
+            io.BytesIO(xml), io.BytesIO(xml), io.BytesIO(xml), io.BytesIO(xml)
         ]):
             result = research.google_news_rss("Magma Finance", "MAGMA")
         self.assertEqual(result["result_count"], 2)
-        self.assertEqual(len(result["queries"]), 3)
+        self.assertEqual(len(result["queries"]), 4)
         self.assertIn("unlock", result["queries"][1])
         self.assertIn("January", result["queries"][2])
+        self.assertIn("liquidity", result["queries"][3])
         self.assertEqual(result["items"][0]["url"], "https://example.com/later")
         self.assertEqual(result["items"][1]["publisher"], "Example News")
 
