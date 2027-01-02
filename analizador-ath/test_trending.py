@@ -46,11 +46,12 @@ class TrendingScannerTests(unittest.TestCase):
             {"symbol": "CLUSDT", "base": "CL", "quote": "USDT", "symbolStatus": "OPEN"},
         ]
         with patch.object(snapshot, "get_json", side_effect=[tickers, pairs]):
-            ranked, exchange_count, liquid_count, excluded = trending.discover_candidates(20, 100)
+            ranked, exchange_count, liquid_count, excluded, positive_count = trending.discover_candidates(20, 100)
         self.assertEqual([x["symbol"] for x in ranked], ["BANUSDT", "BTCUSDT"])
         self.assertEqual(exchange_count, 3)
         self.assertEqual(liquid_count, 3)
         self.assertEqual(excluded, 2)
+        self.assertEqual(positive_count, 2)
         self.assertTrue(all(x["change_24h_pct"] > 0 for x in ranked))
         self.assertTrue(all(x["long_momentum_eligible"] for x in ranked))
 
