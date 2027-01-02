@@ -205,10 +205,12 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(over["status"], "EXCEEDS_PROJECT_CLAIM")
 
     def test_google_news_rss_parses_title_date_and_publisher(self):
-        xml = b"""<?xml version='1.0'?><rss><channel><item>
-        <title>Magma Finance update</title><link>https://example.com/news</link>
-        <pubDate>Thu, 01 Jan 2027 10:00:00 GMT</pubDate><source>Example News</source>
-        </item></channel></rss>"""
+        xml = b"""<?xml version='1.0'?><rss><channel>
+        <item><title>Magma Finance update</title><link>https://example.com/news</link>
+        <pubDate>Thu, 01 Jan 2027 10:00:00 GMT</pubDate><source>Example News</source></item>
+        <item><title>Pi Network token unlock</title><link>https://example.com/unrelated</link>
+        <pubDate>Thu, 01 Jan 2027 09:00:00 GMT</pubDate><source>Other News</source></item>
+        </channel></rss>"""
         with patch.object(research.urllib.request, "urlopen", side_effect=[
             io.BytesIO(xml), io.BytesIO(xml)
         ]):
