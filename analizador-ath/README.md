@@ -67,7 +67,7 @@ El volumen se evalúa por contexto y siempre junto con el comportamiento del pre
 - Forma primero un universo de contratos USDT abiertos con liquidez y después ordena por variación positiva de 24h ponderada por volumen cotizado.
 - El Top 20 es LONG-orientado: no rellena plazas con activos bajistas o planos. Si solo hay 13 positivos que pasan los filtros, informa 13, no inventa 7 candidatos.
 - Excluye materias primas por subyacentes conocidos (por ejemplo NATGAS, oro/plata, petróleo WTI/Brent, cobre y otros metales/granos) y por metadatos del contrato. La lista es conservadora y debe actualizarse si Bitunix añade nuevos símbolos.
-- Informa cuántos contratos de materias primas excluyó y cuántos candidatos positivos encontró.
+- Informa cuántos contratos de materias primas excluyó, sus símbolos y cuántos candidatos positivos encontró.
 - La extensión contra SMA20 diaria/4H se calcula usando el mismo precio vivo del ticker para ambas medias. Si una SMA20 no está disponible, la distancia queda nula; nunca se sustituye por el porcentaje de un cierre antiguo.
 - Extensión moderada es advertencia; extensión severa bloquea perseguir el precio. La distancia a la media no constituye una señal LONG por sí sola.
 
