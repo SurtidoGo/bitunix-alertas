@@ -346,6 +346,51 @@ def get_json(endpoint, params=None):
             time.sleep(1 + intento)
 
 
+def validar_telegram():
+    """Comprueba token y acceso al chat sin enviar mensajes."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        logging.critical(
+            "Faltan TELEGRAM_TOKEN o TELEGRAM_CHAT_ID en GitHub Secrets."
+        )
+        return False
+
+    base = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
+    try:
+        me = SESSION.get(f"{base}/getMe", timeout=TIMEOUT)
+        me_data = me.json()
+        if me.status_code >= 400 or not me_data.get("ok"):
+            logging.critical(
+                "Telegram rechazó el token (HTTP %s): %s",
+                me.status_code, me_data.get("description", "sin descripción")
+            )
+            return False
+
+        chat = SESSION.get(
+            f"{base}/getChat",
+            params={"chat_id": TELEGRAM_CHAT_ID},
+            timeout=TIMEOUT
+        )
+        chat_data = chat.json()
+        if chat.status_code >= 400 or not chat_data.get("ok"):
+            logging.critical(
+                "Telegram no reconoce/accede al chat configurado (HTTP %s): %s",
+                chat.status_code,
+                chat_data.get("description", "sin descripción")
+            )
+            return False
+
+        logging.info("Telegram validado. Bot: @%s", me_data["result"].get("username", "sin_usuario"))
+        return True
+
+    except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+        # No imprimir la excepción HTTP: su URL podría contener el token del bot.
+        logging.critical(
+            "No se pudo validar Telegram (%s).",
+            type(error).__name__
+        )
+        return False
+
+
 def enviar_telegram(mensaje):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         logging.error("Faltan los secretos de Telegram.")
@@ -367,17 +412,27 @@ def enviar_telegram(mensaje):
             },
             timeout=TIMEOUT
         )
+        try:
+            payload = respuesta.json()
+        except ValueError:
+            payload = {}
 
-        respuesta.raise_for_status()
-
-        if not respuesta.json().get("ok"):
-            logging.error("Telegram no confirmó el mensaje.")
+        if respuesta.status_code >= 400 or not payload.get("ok"):
+            logging.error(
+                "Telegram rechazó el envío (HTTP %s): %s",
+                respuesta.status_code,
+                payload.get("description", "respuesta no válida")
+            )
             return False
 
         return True
 
-    except Exception as error:
-        logging.error("Error enviando Telegram: %s", error)
+    except requests.RequestException as error:
+        # Evita registrar la URL completa, que incluye el token del bot.
+        logging.error(
+            "Error de conexión enviando Telegram (%s).",
+            type(error).__name__
+        )
         return False
 
 
@@ -1188,9 +1243,8 @@ def crear_mensaje(s):
 def main():
     logging.info("Iniciando BITUNIX SCANNER V7 INTEGRADA")
 
-    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        logging.error("Configura TELEGRAM_TOKEN y TELEGRAM_CHAT_ID.")
-        return
+    if not validar_telegram():
+        raise SystemExit("Telegram no está configurado o no es accesible. Revisa los Secrets.")
 
     mercado = obtener_mercado()
 
@@ -1227,8 +1281,7 @@ def main():
         ahora_evento = int(time.time() * 1000)
         ultimo_evento = int(cooldowns.get(clave_evento, 0) or 0)
         if ahora_evento - ultimo_evento < COOLDOWN_ALERTA_MS:
-            # Marcar la zona como procesada evita que reaparezca al terminar el cooldown.
-            registro.update(evento["state_patch"])
+            # No marcar como enviada: el aviso sigue pendiente tras el cooldown.
             continue
 
         # El monitor de retesteos también debe respetar el régimen 4H.
@@ -1242,7 +1295,7 @@ def main():
                 "%s: evento %s bloqueado por régimen 4H",
                 evento["symbol"], evento["side"]
             )
-            registro.update(evento["state_patch"])
+            # Mantener el evento pendiente; no fingir que fue enviado.
             continue
 
         libro_evento = evaluar_libro_ordenes(get_json(
@@ -1315,10 +1368,12 @@ def main():
 
     logging.info(
         "Análisis terminado. Candidatos: %s | "
-        "Señales encontradas: %s | Avisos enviados: %s",
+        "Señales clásicas: %s | Eventos zona detectados: %s | "
+        "Avisos clásicos enviados: %s | Avisos de zona enviados: %s",
         len(mercado),
         len(resultados),
-        enviados
+        enviados,
+        eventos_enviados
     )
 
 
