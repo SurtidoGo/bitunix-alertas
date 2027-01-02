@@ -70,12 +70,80 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["base_token"]["address"], "0xabc")
         self.assertEqual(result["candidates"][0]["price_usd"], "3.44")
 
-    def test_optional_sources_report_missing_configuration(self):
-        with patch.dict(research.os.environ, {}, clear=True):
-            report = research.build_report("MAGMA")
+    def test_optional_sources_report_missing_configuration_without_identity_guess(self):
+        with patch.dict(research.os.environ, {}, clear=True), \
+             patch.object(research, "bitunix_market_metadata", side_effect=RuntimeError()), \
+             patch.object(research, "dexscreener_search", return_value={}), \
+             patch.object(research, "google_news_rss", return_value={}), \
+             patch.object(research, "cryptopanic_news", return_value={"status": "NOT_CONFIGURED"}):
+            report = research.build_report("UNKNOWNCOIN")
         self.assertNotIn("coingecko", report["sources"])
         self.assertEqual(report["sources"]["defillama"]["status"], "NOT_CONFIGURED")
         self.assertEqual(report["sources"]["cryptopanic_news"]["status"], "NOT_CONFIGURED")
+        self.assertEqual(report["project_identity"]["status"], "UNVERIFIED_SYMBOL_ONLY")
+
+    def test_magma_registry_contains_primary_source_identity_and_defillama_slug(self):
+        asset = research.registry_asset("MAGMAUSDT")
+        self.assertEqual(asset["project_name"], "Magma Finance")
+        self.assertEqual(asset["chain"], "sui")
+        self.assertIn("::magma::MAGMA", asset["contract"])
+        self.assertEqual(asset["defillama_slug"], "magma")
+        self.assertGreaterEqual(len(asset["identity_sources"]), 2)
+
+    def test_bitunix_market_metadata_confirms_base_quote_not_token_address(self):
+        payload = {"code": 0, "data": [{
+            "symbol": "MAGMAUSDT", "base": "MAGMA", "quote": "USDT",
+            "symbolStatus": "OPEN", "maxLeverage": 50
+        }]}
+        with patch.object(research, "request_json", return_value=payload):
+            result = research.bitunix_market_metadata("MAGMAUSDT")
+        self.assertEqual(result["base"], "MAGMA")
+        self.assertEqual(result["quote"], "USDT")
+        self.assertIn("not the blockchain token contract", result["identity_scope"])
+
+    def test_registered_identity_requires_matching_bitunix_base(self):
+        with patch.object(research, "bitunix_market_metadata", return_value={
+                "status": "OK", "data": {"base": "MAGMA", "quote": "USDT"}}), \
+             patch.object(research, "dexscreener_search", return_value={}), \
+             patch.object(research, "dexscreener_contract", return_value={}), \
+             patch.object(research, "sui_coin_metadata", return_value={}), \
+             patch.object(research, "defillama_protocol", return_value={}), \
+             patch.object(research, "google_news_rss", return_value={}), \
+             patch.object(research, "cryptopanic_news", return_value={}):
+            report = research.build_report("MAGMAUSDT", reference_price=3.5)
+        self.assertEqual(report["project_identity"]["status"],
+                         "SUPPORTED_CROSS_SOURCE_MAPPING_NOT_BITUNIX_CONTRACT_ATTESTATION")
+        self.assertEqual(report["project_identity"]["token_contract_candidate"],
+                         research.registry_asset("MAGMA")["contract"])
+
+    def test_exact_contract_lookup_filters_to_requested_token(self):
+        contract = "0xabc::magma::MAGMA"
+        payload = [
+            {"chainId": "sui", "baseToken": {"symbol": "MAGMA", "address": contract},
+             "quoteToken": {"symbol": "USDC"}, "priceUsd": "3.5",
+             "liquidity": {"usd": 5000}, "volume": {"h24": 10000}},
+            {"chainId": "sui", "baseToken": {"symbol": "MAGMA", "address": "0xwrong"},
+             "quoteToken": {"symbol": "USDC"}, "priceUsd": "3.5",
+             "liquidity": {"usd": 900000}}
+        ]
+        with patch.object(research, "request_json", return_value=payload):
+            result = research.dexscreener_contract("sui", contract, 3.5)
+        self.assertEqual(result["pair_count"], 1)
+        self.assertEqual(result["pairs"][0]["base_token"]["address"], contract)
+        self.assertEqual(result["pairs"][0]["liquidity_quality"], "LOW_LIQUIDITY")
+
+    def test_defillama_report_summarizes_tvl_instead_of_dumping_full_series(self):
+        now = research.datetime.now(research.timezone.utc).timestamp()
+        payload = {"name": "Magma", "symbol": "MAGMA", "chains": ["Sui"],
+                   "tvl": [{"date": now - 31*86400, "totalLiquidityUSD": 1000000},
+                           {"date": now - 7*86400, "totalLiquidityUSD": 1500000},
+                           {"date": now, "totalLiquidityUSD": 1300000}],
+                   "currentChainTvls": {"Sui": 1300000}}
+        with patch.object(research, "request_json", return_value=payload):
+            result = research.defillama_protocol("magma")
+        self.assertEqual(result["current_tvl_usd"], 1300000)
+        self.assertLessEqual(result["tvl_change_7d_pct"], 0)
+        self.assertNotIn("tvl", result)
 
     def test_contract_pair_requires_chain_and_address(self):
         with patch.object(research, "request_json", return_value=[]):
