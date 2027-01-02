@@ -67,6 +67,26 @@ def dexscreener_search(symbol, reference_price=None):
             "fdv_usd": p.get("fdv"), "market_cap_usd": p.get("marketCap"),
             "pair_created_at": p.get("pairCreatedAt"), "url": p.get("url")
         })
+    pair_candidate_count = len(candidates)
+    # A token may have many pools. Keep one best representative per chain+contract
+    # so a single asset cannot occupy the whole shortlist with duplicate pairs.
+    unique = {}
+    for candidate in candidates:
+        token_address = str((candidate.get("base_token") or {}).get("address") or "").strip().lower()
+        key = (str(candidate.get("chain_id") or "").lower(), token_address)
+        if not token_address:
+            key = (str(candidate.get("chain_id") or "").lower(), str(candidate.get("pair_address") or ""))
+        current = unique.get(key)
+        def rank(item):
+            distance = item.get("price_distance_from_bitunix_pct")
+            return (
+                distance is None,
+                distance if distance is not None else float("inf"),
+                -float(item.get("liquidity_usd") or 0)
+            )
+        if current is None or rank(candidate) < rank(current):
+            unique[key] = candidate
+    candidates = list(unique.values())
     if reference_price and reference_price > 0:
         candidates.sort(key=lambda x: (
             x["price_distance_from_bitunix_pct"] is None,
@@ -83,6 +103,8 @@ def dexscreener_search(symbol, reference_price=None):
             "reference_price_usd": reference_price,
             "ranking_method": ranking_method,
             "warning": "Coincidencia de ticker base y proximidad de precio son solo filtros de candidatos; no demuestran que sea el mismo activo ni contrato que el perpetuo Bitunix.",
+            "pair_candidate_count": pair_candidate_count,
+            "unique_token_candidate_count": len(candidates),
             "candidate_count": len(candidates), "candidates": candidates[:12]}
 
 
