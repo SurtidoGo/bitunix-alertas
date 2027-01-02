@@ -897,6 +897,9 @@ def funding_context(symbol, websocket_price=None, last_price=None):
         "history_average_rate_pct": round(statistics.mean(x["funding_rate_pct"] for x in parsed), 7) if parsed else None,
         "history_min_rate": min(history_rates) if history_rates else None,
         "history_max_rate": max(history_rates) if history_rates else None,
+        "history_min_rate_pct": min(x["funding_rate_pct"] for x in parsed) if parsed else None,
+        "history_max_rate_pct": max(x["funding_rate_pct"] for x in parsed) if parsed else None,
+        "source_documentation": "https://www.bitunix.com/api-docs/futures/market/get_funding_rate_batch.html",
         "history": parsed[-20:],
         "limitations": [
             "Funding es un proxy de coste/desequilibrio del posicionamiento en perpetuos, no un ratio real de cuentas long/short.",
