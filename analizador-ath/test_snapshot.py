@@ -224,6 +224,25 @@ class AnalyzerTests(unittest.TestCase):
         self.assertFalse(guard["is_overextended"])
         self.assertTrue(guard["watch_only"])
 
+    def test_live_price_does_not_fall_back_to_stale_extension_when_sma_missing(self):
+        structures = {
+            "1h": {"last_price": 100, "supports": [], "resistances": [], "atr": 1},
+            "15m": {"last_price": 100, "supports": [], "resistances": [], "atr": 1}
+        }
+        trends = {
+            "1d": {"state": "BULLISH", "sma20": None, "price_vs_sma20_pct": 80},
+            "4h": {"state": "BULLISH", "sma20": None, "price_vs_sma20_pct": 80},
+            "1h": {"state": "MIXED"}, "15m": {"state": "MIXED"}
+        }
+        plan = ath.make_plan(
+            structures, trends, {"volume_state_proxy": "UNAVAILABLE"},
+            live_price=100
+        )
+        guard = plan["extension_guard"]
+        self.assertIsNone(guard["daily_price_vs_sma20_pct"])
+        self.assertIsNone(guard["four_hour_price_vs_sma20_pct"])
+        self.assertFalse(guard["is_overextended"])
+
     def test_insufficient_history_does_not_produce_entry(self):
         structures = {
             "4h": {"last_price": 100, "supports": [], "resistances": [], "atr": 1},
