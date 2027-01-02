@@ -557,13 +557,48 @@ def volume_diagnostics(candles):
         ],
     }
 
+def moving_average_cross_status(candles, fast_period=20, slow_period=50, recent_bars=5, near_pct=1.5):
+    closes = [float(c['close']) for c in candles]
+    if len(closes) < slow_period + 1:
+        return {'status':'INSUFFICIENT_DATA','direction':None,'distance_pct':None,'bars_since_cross':None,'recent_cross':False,'near_cross':False}
+    fast_values, slow_values = [], []
+    for end in range(slow_period, len(closes) + 1):
+        fast_values.append(sum(closes[end-fast_period:end]) / fast_period)
+        slow_values.append(sum(closes[end-slow_period:end]) / slow_period)
+    gaps = [(f / s - 1) * 100 for f, s in zip(fast_values, slow_values)]
+    cross_index, cross_direction = None, None
+    for i in range(1, len(gaps)):
+        if gaps[i-1] <= 0 < gaps[i]: cross_index, cross_direction = i, 'BULLISH'
+        elif gaps[i-1] >= 0 > gaps[i]: cross_index, cross_direction = i, 'BEARISH'
+    bars_since = len(gaps) - 1 - cross_index if cross_index is not None else None
+    recent = bars_since is not None and bars_since <= recent_bars
+    prior_gap = gaps[-4] if len(gaps) >= 4 else gaps[0]
+    narrowing = abs(gaps[-1]) < abs(prior_gap)
+    rising = len(fast_values) >= 4 and fast_values[-1] > fast_values[-4]
+    falling = len(fast_values) >= 4 and fast_values[-1] < fast_values[-4]
+    near_bull = gaps[-1] <= 0 and abs(gaps[-1]) <= near_pct and narrowing and rising
+    near_bear = gaps[-1] >= 0 and abs(gaps[-1]) <= near_pct and narrowing and falling
+    if recent and cross_direction == 'BULLISH': status, direction = 'RECENT_BULLISH_CROSS', 'BULLISH'
+    elif recent and cross_direction == 'BEARISH': status, direction = 'RECENT_BEARISH_CROSS', 'BEARISH'
+    elif near_bull: status, direction = 'APPROACHING_BULLISH_CROSS', 'BULLISH'
+    elif near_bear: status, direction = 'APPROACHING_BEARISH_CROSS', 'BEARISH'
+    elif gaps[-1] > 0: status, direction = 'BULLISH_CROSS_ESTABLISHED', 'BULLISH'
+    else: status, direction = 'NO_RECENT_CROSS', 'NEUTRAL'
+    return {'status':status,'direction':direction,'fast_period':fast_period,'slow_period':slow_period,
+            'fast_sma':fast_values[-1],'slow_sma':slow_values[-1],'distance_pct':round(gaps[-1],4),
+            'bars_since_cross':bars_since,'recent_cross':bool(recent),'near_cross':bool(near_bull or near_bear),
+            'recent_window_bars':recent_bars,'near_threshold_pct':near_pct,'gap_narrowing':narrowing,
+            'fast_average_slope_direction':'UP' if rising else 'DOWN' if falling else 'FLAT',
+            'method':'SMA20/SMA50 on closed candles; near-cross requires <=1.5% gap, narrowing gap and directional fast-SMA slope. Heuristic, not a forecast.'}
+
 def trend_state(candles):
     closes = [c["close"] for c in candles]
     fast, slow = sma(closes, 20), sma(closes, 50)
     macd = macd_summary(closes)
+    cross = moving_average_cross_status(candles)
     if fast is None or slow is None:
         return {"state": "INSUFFICIENT_DATA", "sma20": fast, "sma50": slow, "macd": macd,
-                "macd_state": macd["state"]}
+                "macd_state": macd["state"], "moving_average_cross": cross}
     state = "BULLISH" if closes[-1] > fast > slow else "BEARISH" if closes[-1] < fast < slow else "MIXED"
     fast_prev = sma(closes[:-5], 20) if len(closes) > 24 else None
     slow_prev = sma(closes[:-10], 50) if len(closes) > 59 else None
@@ -575,7 +610,8 @@ def trend_state(candles):
         "sma20_slope_pct_5_bars": round(fast_slope, 3) if fast_slope is not None else None,
         "sma50_slope_pct_10_bars": round(slow_slope, 3) if slow_slope is not None else None,
         "macd": macd, "macd_state": macd["state"],
-        "macd_signal_state": macd.get("signal_state", "INSUFFICIENT_DATA")
+        "macd_signal_state": macd.get("signal_state", "INSUFFICIENT_DATA"),
+        "moving_average_cross": cross
     }
 
 
