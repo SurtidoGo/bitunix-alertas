@@ -223,11 +223,15 @@ class ResearchTests(unittest.TestCase):
             {"reported_date": "2027-01-01", "reported_amount_millions": 23.89},
             {"reported_date": "2027-01-16", "reported_amount_millions": 23.1}
         ]
-        result = research.assess_unlock_schedule({"unlock_mentions": []}, refs)
+        headlines = {"unlock_mentions": [
+            {"title": "Magma unlock Jan 2027 23.12M"},
+            {"title": "Magma unlock Jan 2027 23.13M"}
+        ]}
+        result = research.assess_unlock_schedule(headlines, refs)
         self.assertEqual(result["status"], "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION")
         self.assertEqual(result["reported_day_mentions"], ["Jan 1", "Jan 16"])
-        self.assertEqual(result["reported_amounts_millions"], [23.1, 23.89])
-        self.assertEqual(result["materially_distinct_amount_groups_millions"], [[23.1], [23.89]])
+        self.assertEqual(result["reported_amounts_millions"], [23.1, 23.12, 23.13, 23.89])
+        self.assertEqual(result["materially_distinct_amount_groups_millions"], [[23.1, 23.12, 23.13], [23.89]])
 
     def test_dex_pool_liquidity_concentration_is_measured_only_across_returned_pools(self):
         source = {"status": "OK", "data": {"pairs": [
