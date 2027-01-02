@@ -72,11 +72,10 @@ Consulta [REFERENCIAS_VOLUMEN.md](REFERENCIAS_VOLUMEN.md) para fuentes oficiales
 
 - `research.py` genera un segundo informe `ath_research.json` junto al análisis técnico.
 - DEX Screener busca pares por símbolo solo para mostrar candidatos; nunca declara identidad confirmada por ticker. Para revisar el token correcto se deben indicar `chain` y `contract` exactos.
-- CoinGecko se consulta solo con `coingecko_id` explícito y requiere el secreto `COINGECKO_DEMO_API_KEY` (también en plan Demo). Devuelve descripción, enlaces, categorías, capitalización, FDV, suministros y ATH cuando están disponibles.
 - DeFiLlama se consulta solo con `defillama_slug` explícito; devuelve datos del protocolo como TVL, cadenas, categoría, enlaces y auditorías si la fuente los publica.
 - CryptoPanic se consulta si está configurado el secreto `CRYPTOPANIC_AUTH_TOKEN`; de lo contrario queda como `NOT_CONFIGURED`.
 - Para activar las fuentes autenticadas, añade las claves en GitHub → Settings → Secrets and variables → Actions. Nunca pegues las claves en el código ni en el chat.
-- El workflow admite `chain`, `contract`, `coingecko_id` y `defillama_slug` como entradas opcionales. No rellenarlas con datos adivinados.
+- El workflow admite `chain`, `contract` y `defillama_slug` como entradas opcionales. No rellenarlas con datos adivinados.
 - Noticias, votos, perfiles y datos DEX no equivalen a verificación independiente del proyecto, seguridad del contrato o legitimidad del equipo. El informe conserva las fuentes y limitaciones.
 
-Fuentes técnicas: [CoinGecko API](https://docs.coingecko.com/), [DEX Screener API](https://docs.dexscreener.com/api/reference), [DeFiLlama API](https://api-docs.defillama.com/) y [CryptoPanic API](https://cryptopanic.com/developers/api/).
+Fuentes técnicas: [DEX Screener API](https://docs.dexscreener.com/api/reference), [DeFiLlama API](https://api-docs.defillama.com/) y [CryptoPanic API](https://cryptopanic.com/developers/api/).
