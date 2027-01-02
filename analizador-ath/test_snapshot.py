@@ -139,9 +139,9 @@ class AnalyzerTests(unittest.TestCase):
         }]
         with patch.object(ath.time, "time", return_value=now_ms / 1000), \
              patch.object(ath, "get_json", return_value=one_row) as request:
-            candles = ath.fetch_klines("MAGMAUSDT", "15m", 2)
+            with self.assertRaises(ath.DataError):
+                ath.fetch_klines("MAGMAUSDT", "15m", 2)
         self.assertLessEqual(request.call_count, 10)
-        self.assertEqual(len(candles), 1)
 
     def test_fetch_klines_trims_rows_older_than_requested_window(self):
         step = ath.INTERVAL_MS["15m"]
