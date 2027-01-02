@@ -35,7 +35,7 @@ El volumen se evalúa por contexto y siempre junto con el comportamiento del pre
 4. **OBV direccional proxy y CMF20 proxy:** aproximaciones calculadas con velas OHLCV. No son flujo de órdenes ni delta agresor.
 5. **Multitemporalidad:** el contexto de volumen se calcula por separado en 15m, 1h y 4h; el plan usa 15m para gatillo y 1h como filtro adicional.\n6. **Impulso y retroceso:** intenta segmentar un swing reciente real entre extremos de precio y compara volumen cotizado medio. Si no hay retroceso identificable, lo declara; no llama pullback a las cuatro velas siguientes de forma automática.
 7. **Ruptura + retest:** busca cierre por encima del máximo reciente con RVOL elevado, retest del nivel con menor volumen y confirmación posterior. Los umbrales (1.5x para ruptura, 1.2x para confirmación, 0.85x para el retest) son filtros heurísticos iniciales, no leyes del mercado ni parámetros optimizados.
-8. **Defensa de soporte:** no permite pasar a SETUP_IN_REVIEW solo porque haya contracción de volumen; exige retest observable, recuperación confirmada y alineación de marcos mayores.
+8. **Flujo público de operaciones:** toma una muestra breve del canal WebSocket `trade` de Bitunix y suma el notional de lados reportados buy/sell. Se informa como muestra local y no como CVD histórico; si hay menos de 20 operaciones se marca LOW_SAMPLE. No es filtro autónomo de entrada.\n9. **Defensa de soporte:** no permite pasar a SETUP_IN_REVIEW solo porque haya contracción de volumen; exige retest observable, recuperación confirmada y alineación de marcos mayores.
 
 ### Interpretación prudente
 
