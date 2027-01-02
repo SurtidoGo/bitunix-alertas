@@ -130,6 +130,19 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(request.call_count, 3)
         self.assertLess(candles[0]["time"], candles[-1]["time"])
 
+    def test_fetch_klines_caps_pathological_short_page_responses(self):
+        step = ath.INTERVAL_MS["15m"]
+        now_ms = (1_800_000_000_000 // step) * step
+        one_row = [{
+            "time": now_ms - step, "open": "10", "high": "11", "low": "9",
+            "close": "10.5", "baseVol": "100", "quoteVol": "1000"
+        }]
+        with patch.object(ath.time, "time", return_value=now_ms / 1000), \
+             patch.object(ath, "get_json", return_value=one_row) as request:
+            candles = ath.fetch_klines("MAGMAUSDT", "15m", 2)
+        self.assertLessEqual(request.call_count, 10)
+        self.assertEqual(len(candles), 1)
+
     def test_fetch_klines_trims_rows_older_than_requested_window(self):
         step = ath.INTERVAL_MS["15m"]
         now_ms = (1_800_000_000_000 // step) * step
