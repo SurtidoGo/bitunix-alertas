@@ -380,12 +380,20 @@ def assess_unlock_schedule(news_flags, curated_references=None):
             dates.add(parsed_date.strftime("%b ") + str(parsed_date.day))
         except ValueError:
             pass
-    conflict = len(amounts) > 1 or len(dates) > 1
+    amount_groups = []
+    for amount in sorted(amounts):
+        if not amount_groups or amount - amount_groups[-1][-1] > 0.05:
+            amount_groups.append([amount])
+        else:
+            amount_groups[-1].append(amount)
+    amount_conflict = len(amount_groups) > 1
+    conflict = amount_conflict or len(dates) > 1
     return {
         "status": "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION"
                   if conflict else "UNVERIFIED_REPORTS_FOUND"
                   if mentions or curated_references else "NO_RECENT_UNLOCK_HEADLINES_FOUND_NOT_PROOF_OF_ABSENCE",
         "reported_amounts_millions": sorted(amounts),
+        "materially_distinct_amount_groups_millions": amount_groups,
         "reported_day_mentions": sorted(dates),
         "headline_count": len(mentions),
         "curated_reference_count": len(curated_references),
