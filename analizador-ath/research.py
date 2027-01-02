@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
 
 BITUNIX_BASE = "https://fapi.bitunix.com"
-SUI_RPC = os.getenv("SUI_RPC_URL", "https://fullnode.mainnet.sui.io:443")
+SUI_GRAPHQL = os.getenv("SUI_GRAPHQL_URL", "https://graphql.mainnet.sui.io/graphql")
 REGISTRY_PATH = pathlib.Path(__file__).with_name("asset_registry.json")
 
 
@@ -207,20 +207,27 @@ def dexscreener_contract(chain, contract, reference_price=None):
 
 
 def sui_coin_metadata(coin_type):
-    metadata = post_json(SUI_RPC, {
-        "jsonrpc": "2.0", "id": 1, "method": "suix_getCoinMetadata", "params": [coin_type]
-    })
-    if metadata.get("error"):
-        raise ValueError("SUI_METADATA_RPC_ERROR")
-    result = metadata.get("result")
+    query = """
+    query CoinMetadata($coinType: String!) {
+      coinMetadata(coinType: $coinType) {
+        name
+        symbol
+        decimals
+        description
+        iconUrl
+        supply
+        supplyState
+      }
+    }
+    """
+    payload = post_json(SUI_GRAPHQL, {"query": query, "variables": {"coinType": coin_type}})
+    if payload.get("errors"):
+        raise ValueError("SUI_GRAPHQL_QUERY_ERROR")
+    result = (payload.get("data") or {}).get("coinMetadata")
     if not result:
         raise ValueError("SUI_COIN_METADATA_NOT_FOUND")
-    supply = post_json(SUI_RPC, {
-        "jsonrpc": "2.0", "id": 2, "method": "suix_getTotalSupply", "params": [coin_type]
-    })
-    supply_result = supply.get("result") or {}
-    raw_supply = supply_result.get("value")
     decimals = int(result.get("decimals") or 0)
+    raw_supply = result.get("supply")
     total_supply = None
     if raw_supply is not None:
         try:
@@ -233,11 +240,11 @@ def sui_coin_metadata(coin_type):
         "description": (result.get("description") or "")[:1000],
         "icon_url": result.get("iconUrl"),
         "total_supply_tokens": total_supply,
-        "source": "Sui mainnet JSON-RPC",
-        "limitations": ["El suministro total on-chain no equivale a suministro circulante.",
+        "supply_state": result.get("supplyState"),
+        "source": "Sui mainnet GraphQL RPC",
+        "limitations": ["El suministro on-chain total no equivale al suministro circulante.",
                         "Este método no devuelve concentración de holders ni calendario de desbloqueos."]
     }
-
 
 def defillama_protocol(slug):
     url = "https://api.llama.fi/protocol/" + urllib.parse.quote(slug, safe="")
