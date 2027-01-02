@@ -1378,6 +1378,7 @@ def main():
         "Avisos clásicos enviados: %s | Avisos de zona enviados: %s",
         len(mercado),
         len(resultados),
+        len(eventos_zonas),
         enviados,
         eventos_enviados
     )
