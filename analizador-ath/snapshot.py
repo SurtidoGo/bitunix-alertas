@@ -424,51 +424,73 @@ def trend_state(candles):
 
 
 def make_plan(structures, trends, vol):
-    s4, s1, s15 = structures["4h"], structures["1h"], structures["15m"]
+    s1, s15 = structures["1h"], structures["15m"]
     price = s15["last_price"]
     nearest_support = s1["supports"][0] if s1["supports"] else None
     nearest_resistance = s1["resistances"][0] if s1["resistances"] else None
     aligned = trends["1d"]["state"] == "BULLISH" and trends["4h"]["state"] == "BULLISH"
-    volume_ok = (vol.get("pullback_volume_contracting") is True and
-                 vol.get("impulse_direction") == "LONG")
+    swing = vol.get("swing_volume_analysis", {})
+    pullback_contracting = (
+        swing.get("status") == "PULLBACK_CANDIDATE" and
+        swing.get("direction") == "LONG" and
+        swing.get("pullback_volume_contracting") is True
+    )
+    recovery_confirmed = vol.get("bullish_recovery_confirmed") is True
     plan = {
         "bias": "LONG" if aligned else "MIXED_OR_NO_LONG_BIAS",
         "decision": "WAIT",
         "entry_zone": None, "stop_loss_reference": None, "take_profit_1": None,
         "take_profit_2": None, "invalidation": None,
         "conditions": [
-            "Esperar vela 15m cerrada de rechazo/recuperación en soporte o retesteo.",
-            "La recuperación debe superar el máximo de la vela de rechazo con volumen comprador.",
-            "No entrar si la zona se pierde en cierre 15m/1h o si el precio ya está extendido."
+            "Primero debe existir un impulso alcista identificable y un retroceso real; no comparar tramos arbitrarios.",
+            "El retroceso debe mostrar volumen cotizado decreciente frente al impulso, sin tomarlo como señal suficiente.",
+            "El soporte debe ser probado y defendido; exigir cierre 15m de recuperación con volumen relativo y avance de precio.",
+            "Para ruptura: exigir cierre por encima de resistencia con volumen relativo; preferir retest y confirmación, no perseguir la vela.",
+            "No entrar si 1D/4H pierden alineación, la zona se invalida o el precio queda extendido."
         ],
+        "volume_evidence": {
+            "pullback_volume_contracting": pullback_contracting,
+            "bullish_recovery_confirmed": recovery_confirmed,
+            "volume_state_proxy": vol.get("volume_state_proxy"),
+            "effort_vs_result": vol.get("effort_vs_result"),
+        },
         "reason": "No hay confirmación suficiente para recomendar entrada inmediata."
     }
     if not aligned:
         plan["reason"] = "1D y 4H no están alineados alcistas; no proponer compra por defecto."
         return plan
-    if nearest_support:
-        low, high = nearest_support["zone_low"], nearest_support["zone_high"]
-        plan["entry_zone"] = {"low": low, "high": high, "basis": "soporte 1H más cercano; esperar reacción y confirmación 15m"}
-        atr15 = s15["atr"] or price * 0.01
-        plan["stop_loss_reference"] = round(low - 0.35 * atr15, 12)
-        if nearest_resistance:
-            plan["take_profit_1"] = nearest_resistance["zone_low"]
-            further = [r for r in s1["resistances"][1:] if r["price"] > nearest_resistance["price"]]
-            if further:
-                plan["take_profit_2"] = further[0]["zone_low"]
-        plan["invalidation"] = f"Cierre 1h por debajo de {low:.12g} y pérdida de la zona de soporte."
-        if price > high * 1.025:
-            plan["decision"] = "WAIT_PULLBACK"
-            plan["reason"] = "Precio separado del soporte; no perseguir. Esperar regreso a la zona."
-        elif volume_ok and trends["1h"]["state"] == "BULLISH":
-            plan["decision"] = "SETUP_IN_REVIEW"
-            plan["reason"] = "Contexto 1D/4H alcista, volumen de retroceso contraído; falta confirmación 15m."
-        else:
-            plan["reason"] = "Soporte localizado, pero falta contracción de volumen o alineación 1H suficiente."
-    else:
+    if not nearest_support:
         plan["reason"] = "No se identificó soporte 1H cercano con pivotes suficientes."
-    return plan
+        return plan
 
+    low, high = nearest_support["zone_low"], nearest_support["zone_high"]
+    plan["entry_zone"] = {
+        "low": low, "high": high,
+        "basis": "zona de soporte 1H; solo candidata si hay retest defendido y confirmación 15m"
+    }
+    atr15 = s15["atr"] or price * 0.01
+    plan["stop_loss_reference"] = round(low - 0.35 * atr15, 12)
+    if nearest_resistance:
+        plan["take_profit_1"] = nearest_resistance["zone_low"]
+        further = [r for r in s1["resistances"][1:] if r["price"] > nearest_resistance["price"]]
+        if further:
+            plan["take_profit_2"] = further[0]["zone_low"]
+    plan["invalidation"] = f"Cierre 1h por debajo de {low:.12g} y pérdida de la zona de soporte."
+
+    distance_to_support_pct = (price / high - 1) * 100 if high > 0 else float("inf")
+    support_retest_held = vol.get("support_retest_held") is True
+    if distance_to_support_pct > 2.5:
+        plan["decision"] = "WAIT_PULLBACK"
+        plan["reason"] = "Precio separado más de 2.5% del soporte; esperar retest, no perseguir."
+    elif (
+        trends["1h"]["state"] == "BULLISH" and pullback_contracting and
+        support_retest_held and recovery_confirmed
+    ):
+        plan["decision"] = "SETUP_IN_REVIEW"
+        plan["reason"] = "Contexto 1D/4H/1H alineado, retroceso con volumen menor y soporte defendido; revisar ejecución manual y riesgo."
+    else:
+        plan["reason"] = "Hay zona de soporte, pero falta evidencia conjunta de retest defendido, recuperación compradora y/o volumen de retroceso contraído."
+    return plan
 
 def main():
     parser = argparse.ArgumentParser()
@@ -518,6 +540,20 @@ def main():
         }
         trends = {tf: trend_state(result["candles"][tf]) for tf in ("15m", "1h", "4h", "1d")}
         vol = volume_diagnostics(result["candles"]["15m"])
+        nearest_1h_support = structures["1h"]["supports"][0] if structures["1h"]["supports"] else None
+        if nearest_1h_support:
+            zone_low = nearest_1h_support["zone_low"]
+            zone_high = nearest_1h_support["zone_high"]
+            recent_15m = result["candles"]["15m"][-8:]
+            support_tested = any(c["low"] <= zone_high * 1.003 and c["high"] >= zone_low * 0.997
+                                 for c in recent_15m)
+            latest_15m = recent_15m[-1]
+            vol["support_retest_held"] = bool(
+                support_tested and latest_15m["close"] > zone_high and
+                latest_15m["close"] > latest_15m["open"]
+            )
+        else:
+            vol["support_retest_held"] = False
         result["market_structure"] = structures
         result["trend_alignment"] = trends
         result["impulse_pullback_volume"] = vol
