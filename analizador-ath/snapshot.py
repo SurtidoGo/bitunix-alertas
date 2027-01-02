@@ -843,16 +843,23 @@ def funding_context(symbol, websocket_price=None, last_price=None):
     parsed = []
     for row in history:
         try:
-            rate = float(row["fundingRate"])
+            raw_rate_pct = float(row["fundingRate"])
             timestamp = int(row["fundingTime"])
-            if math.isfinite(rate):
-                parsed.append({"funding_rate": rate, "funding_time_ms": timestamp})
+            if math.isfinite(raw_rate_pct):
+                parsed.append({
+                    "funding_rate": raw_rate_pct / 100.0,
+                    "funding_rate_pct": raw_rate_pct,
+                    "funding_time_ms": timestamp
+                })
         except (KeyError, TypeError, ValueError):
             continue
     parsed.sort(key=lambda x: x["funding_time_ms"])
-    rate = float(current["fundingRate"])
-    if not math.isfinite(rate):
+    raw_rate_pct = float(current["fundingRate"])
+    if not math.isfinite(raw_rate_pct):
         raise DataError("INVALID_FUNDING_RATE")
+    # Bitunix current and historical fundingRate fields are percentage values.
+    # Normalize to a decimal fraction for cost math: 0.027629 means 0.027629%, not 2.7629%.
+    rate = raw_rate_pct / 100.0
     interval = int(current.get("fundingInterval") or 0)
     history_rates = [x["funding_rate"] for x in parsed]
     if rate >= 0.001:
@@ -866,14 +873,15 @@ def funding_context(symbol, websocket_price=None, last_price=None):
     return {
         "symbol": symbol,
         "current_rate_source": current_source,
+        "raw_funding_rate_pct_from_bitunix": raw_rate_pct,
         "current_funding_rate": rate,
-        "current_funding_rate_pct": round(rate * 100, 5),
-        "current_funding_rate_bps": round(rate * 10000, 3),
-        "estimated_funding_cost_per_100_usdt_if_rate_unchanged": round(rate * 100, 4),
+        "current_funding_rate_pct": round(rate * 100, 7),
+        "current_funding_rate_bps": round(rate * 10000, 5),
+        "estimated_funding_cost_per_100_usdt_if_rate_unchanged": round(rate * 100, 6),
         "estimated_cost_by_notional_usdt_if_rate_unchanged": {
             str(notional): round(rate * notional, 4) for notional in (10, 20, 50, 100)
         },
-        "rate_unit": "fraction per funding settlement; multiply by 100 for percent",
+        "rate_unit": "normalized decimal fraction per funding settlement; Bitunix raw fundingRate interpreted as percent and divided by 100",
         "funding_interval_hours": interval,
         "next_funding_time_utc": datetime.fromtimestamp(
             parse_exchange_time_ms(current.get("nextFundingTime")) / 1000, timezone.utc
@@ -885,7 +893,8 @@ def funding_context(symbol, websocket_price=None, last_price=None):
         "extremity_heuristic": extremity,
         "history_status": history_status,
         "history_count": len(parsed),
-        "history_average_rate": round(statistics.mean(history_rates), 8) if history_rates else None,
+        "history_average_rate": round(statistics.mean(history_rates), 10) if history_rates else None,
+        "history_average_rate_pct": round(statistics.mean(x["funding_rate_pct"] for x in parsed), 7) if parsed else None,
         "history_min_rate": min(history_rates) if history_rates else None,
         "history_max_rate": max(history_rates) if history_rates else None,
         "history": parsed[-20:],
