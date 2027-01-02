@@ -132,17 +132,20 @@ def macd_summary(values, fast_period=12, slow_period=26, signal_period=9):
                 "histogram": None, "histogram_change": None}
     histogram = valid_line[-1] - valid_signal[-1]
     previous_histogram = valid_line[-2] - valid_signal[-2]
-    state = "BULLISH" if histogram > 0 else "BEARISH" if histogram < 0 else "NEUTRAL"
-    if histogram > 0:
-        momentum = "BULLISH_STRENGTHENING" if histogram > previous_histogram else "BULLISH_WEAKENING"
-    elif histogram < 0:
-        momentum = "BEARISH_STRENGTHENING" if histogram < previous_histogram else "BEARISH_WEAKENING"
+    line_value, signal_value = valid_line[-1], valid_signal[-1]
+    state = "BULLISH" if line_value > 0 else "BEARISH" if line_value < 0 else "NEUTRAL"
+    signal_state = "BULLISH" if line_value > signal_value else "BEARISH" if line_value < signal_value else "NEUTRAL"
+    if line_value > 0:
+        momentum = "BULLISH_MOMENTUM_STRENGTHENING" if histogram > previous_histogram else "BULLISH_MOMENTUM_COOLING"
+    elif line_value < 0:
+        momentum = "BEARISH_MOMENTUM_STRENGTHENING" if histogram < previous_histogram else "BEARISH_MOMENTUM_COOLING"
     else:
         momentum = "NEUTRAL"
     return {
         "state": state,
-        "line": round(valid_line[-1], 12),
-        "signal": round(valid_signal[-1], 12),
+        "signal_state": signal_state,
+        "line": round(line_value, 12),
+        "signal": round(signal_value, 12),
         "histogram": round(histogram, 12),
         "histogram_change": round(histogram - previous_histogram, 12),
         "momentum": momentum,
@@ -571,7 +574,8 @@ def trend_state(candles):
         "price_vs_sma20_pct": round((closes[-1] / fast - 1) * 100, 3) if fast else None,
         "sma20_slope_pct_5_bars": round(fast_slope, 3) if fast_slope is not None else None,
         "sma50_slope_pct_10_bars": round(slow_slope, 3) if slow_slope is not None else None,
-        "macd": macd, "macd_state": macd["state"]
+        "macd": macd, "macd_state": macd["state"],
+        "macd_signal_state": macd.get("signal_state", "INSUFFICIENT_DATA")
     }
 
 
@@ -583,7 +587,9 @@ def make_plan(structures, trends, vol, vol_1h=None):
     aligned = (
         trends["1d"]["state"] == "BULLISH" and trends["4h"]["state"] == "BULLISH" and
         trends["1d"].get("macd_state") == "BULLISH" and
-        trends["4h"].get("macd_state") == "BULLISH"
+        trends["4h"].get("macd_state") == "BULLISH" and
+        trends["1d"].get("macd_signal_state") == "BULLISH" and
+        trends["4h"].get("macd_signal_state") == "BULLISH"
     )
     swing = vol.get("swing_volume_analysis", {})
     pullback_contracting = (
