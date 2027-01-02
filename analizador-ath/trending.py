@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Discover and analyze Bitunix USDT perpetual trending candidates using public endpoints."""
-# Scanner version: 1.0.1
+# Scanner version: 1.1.0
 import argparse
 import json
 import math
@@ -54,19 +54,25 @@ def discover_candidates(limit=20, universe=100):
         if last <= 0 or opened <= 0 or turnover <= 0:
             continue
         change_pct = (last / opened - 1.0) * 100.0
-        # A transparent heuristic: rewards both meaningful 24h movement and
-        # liquidity. It is a ranking score, not a probability or signal.
-        score = abs(change_pct) * math.log10(turnover + 1.0)
+        # Long-oriented ranking: positive 24h momentum gets priority.
+        # Negative movers remain visible only as context/fallback, never as
+        # bullish candidates. This is a ranking heuristic, not a probability.
+        score = max(change_pct, 0.0) * math.log10(turnover + 1.0)
         candidates.append({
             "symbol": symbol, "base": pair.get("base"), "quote": pair.get("quote"),
             "last_price": last, "open_24h": opened, "change_24h_pct": round(change_pct, 4),
             "quote_volume_24h_usdt": turnover, "base_volume_24h": base_volume,
             "high_24h": high, "low_24h": low,
-            "score": round(score, 6), "ranking_method": "abs(change_24h_pct) * log10(quoteVol_24h_USDT + 1)"
+            "score": round(score, 6),
+            "momentum_side": "POSITIVE" if change_pct > 0 else "NEGATIVE" if change_pct < 0 else "FLAT",
+            "long_momentum_eligible": change_pct > 0,
+            "ranking_method": "positive_change_24h_pct * log10(quoteVol_24h_USDT + 1); negative movers are fallback/context only"
         })
     # Restrict to the most liquid universe first, then rank by movement x liquidity.
     liquid = sorted(candidates, key=lambda x: x["quote_volume_24h_usdt"], reverse=True)[:max(limit, universe)]
-    ranked = sorted(liquid, key=lambda x: (x["score"], x["quote_volume_24h_usdt"]), reverse=True)
+    ranked = sorted(liquid, key=lambda x: (
+        x["long_momentum_eligible"], x["score"], x["quote_volume_24h_usdt"]
+    ), reverse=True)
     return ranked[:limit], len(candidates), len(liquid)
 
 
@@ -84,6 +90,11 @@ def compact_result(candidate, analysis):
     cross = {tf: (trends.get(tf, {}).get("moving_average_cross") or {}) for tf in ("1d", "4h", "1h", "15m")}
     states = {tf: trends.get(tf, {}).get("state") for tf in ("1d", "4h", "1h", "15m")}
     cross_statuses = {tf: cross[tf].get("status") for tf in cross}
+    price_vs_sma20 = {
+        tf: trends.get(tf, {}).get("price_vs_sma20_pct")
+        for tf in ("1d", "4h", "1h", "15m")
+    }
+    extension_guard = plan.get("extension_guard", {})
     bullish_cross = any(
         cross[tf].get("status") in ("RECENT_BULLISH_CROSS", "APPROACHING_BULLISH_CROSS", "BULLISH_CROSS_ESTABLISHED")
         for tf in cross
@@ -99,6 +110,12 @@ def compact_result(candidate, analysis):
         "reason": plan.get("reason"),
         "trend_states": states,
         "moving_average_cross": cross_statuses,
+        "price_vs_sma20_pct": price_vs_sma20,
+        "extension_state": (
+            "SEVERE" if extension_guard.get("is_overextended") else
+            "WATCH" if extension_guard.get("watch_only") else "NORMAL"
+        ),
+        "long_momentum_eligible": candidate.get("long_momentum_eligible", False),
         "bullish_cross_watch": bullish_cross,
         "pullback_volume": volume.get("swing_volume_analysis", {}),
         "breakout_retest": volume.get("breakout_retest", {}),
@@ -151,7 +168,9 @@ def main():
     # Rank actionable setups first, but retain all 20 and show WAIT reasons.
     priority = {"LONG": 0, "SETUP_IN_REVIEW": 1, "WAIT_PULLBACK": 2, "WAIT": 3}
     results.sort(key=lambda x: (
+        not x.get("long_momentum_eligible", False),
         priority.get(x.get("decision"), 4),
+        x.get("extension_state") == "SEVERE",
         not x.get("bullish_cross_watch", False),
         -x.get("score", 0)
     ))
@@ -165,12 +184,14 @@ def main():
             "liquid_universe_considered": liquid_count,
             "requested_top": args.limit,
             "analyzed": len(results),
-            "ranking_method": "Top liquid universe by 24h quoteVol, then abs(24h price change %) * log10(24h quoteVol USDT + 1). Heuristic ranking, not probability."
+            "ranking_method": "Top liquid universe by 24h quoteVol, then positive 24h price change % * log10(24h quoteVol USDT + 1); negative movers are fallback/context only. Heuristic ranking, not probability.",
+            "positive_momentum_candidates": sum(1 for x in results if x.get("long_momentum_eligible")),
+            "negative_or_flat_fallbacks": sum(1 for x in results if not x.get("long_momentum_eligible"))
         },
         "settings": {"history_days": args.days, "timeframes": ["15m", "1h", "4h", "1d"]},
         "results": results,
         "limitations": [
-            "Trending se define aquí mediante movimiento porcentual de 24h ponderado por liquidez dentro del universo de contratos USDT más líquidos; Bitunix no entrega una lista oficial llamada Trending en este endpoint.",
+            "Trending se define aquí mediante momentum positivo de 24h ponderado por liquidez dentro del universo de contratos USDT más líquidos; si hay menos de 20 positivos, se completan plazas con neutrales/negativos claramente etiquetados como contexto, no como candidatos LONG.",
             "Los cruces SMA20/SMA50 son detectores técnicos retrospectivos/proximidad, no predicciones.",
             "Los análisis individuales pueden quedar DATA_INSUFFICIENT; no se rellenan datos faltantes ni se inventan entradas.",
             "OHLCV y sus proxies no son CVD/delta agresor. Order blocks y pools de liquidez son heurísticos.",
