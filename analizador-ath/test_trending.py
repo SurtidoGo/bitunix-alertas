@@ -37,6 +37,7 @@ class TrendingScannerTests(unittest.TestCase):
             {"symbol": "ETHUSDT", "lastPrice": "99", "open": "100", "quoteVol": "8000000", "baseVol": "1", "high": "101", "low": "98"},
             {"symbol": "NATGASUSDT", "lastPrice": "3", "open": "2.8", "quoteVol": "7000000", "baseVol": "1", "high": "3.1", "low": "2.7"},
             {"symbol": "CLUSDT", "lastPrice": "91", "open": "90", "quoteVol": "6000000", "baseVol": "1", "high": "92", "low": "89"},
+            {"symbol": "SOXSUSDT", "lastPrice": "25", "open": "20", "quoteVol": "5000000", "baseVol": "1", "high": "26", "low": "19"},
         ]
         pairs = [
             {"symbol": "BANUSDT", "base": "BAN", "quote": "USDT", "symbolStatus": "OPEN"},
@@ -44,13 +45,15 @@ class TrendingScannerTests(unittest.TestCase):
             {"symbol": "ETHUSDT", "base": "ETH", "quote": "USDT", "symbolStatus": "OPEN"},
             {"symbol": "NATGASUSDT", "base": "NATGAS", "quote": "USDT", "symbolStatus": "OPEN"},
             {"symbol": "CLUSDT", "base": "CL", "quote": "USDT", "symbolStatus": "OPEN"},
+            {"symbol": "SOXSUSDT", "base": "SOXS", "quote": "USDT", "symbolStatus": "OPEN"},
         ]
         with patch.object(snapshot, "get_json", side_effect=[tickers, pairs]):
-            ranked, exchange_count, liquid_count, excluded, positive_count = trending.discover_candidates(20, 100)
+            ranked, exchange_count, liquid_count, excluded, excluded_funds, positive_count = trending.discover_candidates(20, 100)
         self.assertEqual([x["symbol"] for x in ranked], ["BANUSDT", "BTCUSDT"])
         self.assertEqual(exchange_count, 3)
         self.assertEqual(liquid_count, 3)
         self.assertEqual([x["symbol"] for x in excluded], ["NATGASUSDT", "CLUSDT"])
+        self.assertEqual([x["symbol"] for x in excluded_funds], ["SOXSUSDT"])
         self.assertEqual(positive_count, 2)
         self.assertTrue(all(x["change_24h_pct"] > 0 for x in ranked))
         self.assertTrue(all(x["long_momentum_eligible"] for x in ranked))
