@@ -49,12 +49,14 @@ class AnalyzerTests(unittest.TestCase):
         rows = []
         for i in range(8):
             rows.append(candle(i, 10, 10.2, 9.8, 10.05, 1000))
+        for i in range(8):
+            rows.append(candle(8+i, 10, 10.2, 9.8, 10.05, 1000))
         for i in range(4):
             p = 10.0 + i * 0.8
-            rows.append(candle(8+i, p, p+0.9, p-0.1, p+0.7, 3000))
+            rows.append(candle(16+i, p, p+0.9, p-0.1, p+0.7, 3000))
         for i in range(4):
             p = 12.4 - i * 0.2
-            rows.append(candle(12+i, p, p+0.1, p-0.5, p-0.3, 700))
+            rows.append(candle(20+i, p, p+0.1, p-0.5, p-0.3, 700))
         result = ath.volume_diagnostics(rows)
         self.assertEqual(result["swing_volume_analysis"]["status"], "PULLBACK_CANDIDATE")
         self.assertEqual(result["swing_volume_analysis"]["direction"], "LONG")
