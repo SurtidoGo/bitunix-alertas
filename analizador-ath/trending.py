@@ -25,10 +25,10 @@ def as_float(value, default=0.0):
 # Explicit commodity-underlying aliases seen in derivatives markets. Keep this
 # exact-base list conservative to avoid excluding unrelated crypto tickers.
 COMMODITY_BASES = {
-    "NATGAS", "NG", "GAS", "XAU", "XAG", "XPT", "XPD",
+    "NATGAS", "XAU", "XAG", "XPT", "XPD",
     "GOLD", "SILVER", "PLATINUM", "PALLADIUM",
-    "OIL", "WTI", "BRENT", "CL", "BZ", "USOIL", "UKOIL",
-    "COPPER", "HG", "ALUMINUM", "ALUMINIUM", "ZINC", "NICKEL",
+    "WTI", "BRENT", "CL", "BZ", "USOIL", "UKOIL",
+    "COPPER", "ALUMINUM", "ALUMINIUM", "ZINC", "NICKEL",
     "LEAD", "TIN", "CORN", "WHEAT", "SOYBEAN", "SUGAR",
     "COFFEE", "COCOA", "COTTON", "LUMBER", "URANIUM"
 }
