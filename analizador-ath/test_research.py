@@ -22,6 +22,20 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["identity_status"], "UNVERIFIED_SYMBOL_MATCHES")
         self.assertEqual(result["candidate_count"], 1)
 
+    def test_bitunix_quote_settled_symbol_searches_base_ticker(self):
+        payload = {"pairs": [
+            {"chainId": "solana", "dexId": "raydium",
+             "baseToken": {"symbol": "MAGMA", "address": "abc"},
+             "quoteToken": {"symbol": "USDC"}, "liquidity": {"usd": 1000}}
+        ]}
+        with patch.object(research, "request_json", return_value=payload) as request:
+            result = research.dexscreener_search("MAGMAUSDT")
+        self.assertIn("q=MAGMA", request.call_args.args[0])
+        self.assertEqual(result["requested_bitunix_symbol"], "MAGMAUSDT")
+        self.assertEqual(result["searched_base_symbol"], "MAGMA")
+        self.assertEqual(result["candidate_count"], 1)
+        self.assertEqual(result["identity_status"], "UNVERIFIED_SYMBOL_MATCHES")
+
     def test_optional_sources_report_missing_configuration(self):
         with patch.dict(research.os.environ, {}, clear=True):
             report = research.build_report("MAGMA")
