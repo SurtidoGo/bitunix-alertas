@@ -64,8 +64,11 @@ El volumen se evalúa por contexto y siempre junto con el comportamiento del pre
 ## Scanner Top 20 LONG (Bitunix)
 
 - Consulta únicamente endpoints públicos de Bitunix Futures; no usa CoinGecko ni claves privadas.
-- Forma primero un universo de contratos USDT abiertos con liquidez y después ordena por variación positiva de 24h ponderada por volumen cotizado.
-- El Top 20 es LONG-orientado: no rellena plazas con activos bajistas o planos. Si solo hay 13 positivos que pasan los filtros, informa 13, no inventa 7 candidatos.
+- Forma un universo de contratos USDT abiertos con liquidez y momentum positivo de 24h.
+- Para el Top 20 analiza hasta 40 candidatos (2 veces el cupo solicitado) y después selecciona hasta 20 según estructura y MACD 1D/4H/1H/15m, retroceso LONG con contracción de volumen, ruptura/retest, extensión respecto a SMA20 y continuidad reciente de datos.
+- Un retroceso SHORT, volumen de corrección creciente, extensión severa o huecos recientes penalizan la prioridad; un retest defendido y volumen decreciente la mejoran.
+- El `setup_quality_score` es una puntuación heurística para ordenar una lista de vigilancia, no una probabilidad de éxito. El scanner no convierte una puntuación alta en una orden LONG.
+- Si no hay 20 análisis técnicamente utilizables, publica menos de 20 y registra los candidatos descartados o con datos insuficientes. Nunca rellena con activos bajistas/neutrales ni con análisis fallidos.
 - Excluye materias primas por subyacentes conocidos (por ejemplo NATGAS, oro/plata, petróleo WTI/Brent, cobre y otros metales/granos), y también ETF/índices/volatilidad conocidos que no son criptomonedas, además de metadatos del contrato. La lista es conservadora y debe actualizarse si Bitunix añade nuevos símbolos.
 - Informa cuántos contratos de materias primas y productos no cripto excluyó, sus símbolos y cuántos candidatos positivos encontró.
 - La extensión contra SMA20 diaria/4H se calcula usando el mismo precio vivo del ticker para ambas medias. Si una SMA20 no está disponible, la distancia queda nula; nunca se sustituye por el porcentaje de un cierre antiguo.
@@ -73,7 +76,7 @@ El volumen se evalúa por contexto y siempre junto con el comportamiento del pre
 
 ## Pruebas
 
-GitHub Actions ejecuta `py_compile` y pruebas unitarias para niveles, paginación, precio vivo/cierre, extensión SMA20 con precio vivo, volumen relativo, doji de alto volumen, retroceso de menor volumen, volumen inválido, ruptura + retest, exclusión de materias primas/ETF, volumen mínimo y ranking Top 20 sin relleno bajista.
+GitHub Actions ejecuta `py_compile` y pruebas unitarias para niveles, paginación, precio vivo/cierre, extensión SMA20 con precio vivo, volumen relativo, doji de alto volumen, retroceso de menor volumen, volumen inválido, ruptura + retest, exclusión de materias primas/ETF, volumen mínimo y ranking de calidad Top 20 sin relleno bajista.
 
 ## Referencias metodológicas
 
