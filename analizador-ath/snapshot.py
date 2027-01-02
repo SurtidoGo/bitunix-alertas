@@ -206,6 +206,14 @@ def structure(candles, reference_price=None):
     }
 
 
+def count_recent_gaps(candles, interval, lookback_bars):
+    """Count missing bars inside the most recent lookback window."""
+    recent = candles[-max(2, lookback_bars):]
+    step = INTERVAL_MS[interval]
+    return sum(max(0, (recent[i]["time"] - recent[i-1]["time"]) // step - 1)
+               for i in range(1, len(recent)))
+
+
 def _median(values):
     clean = [float(v) for v in values if math.isfinite(float(v)) and float(v) >= 0]
     return statistics.median(clean) if clean else 0.0
@@ -507,6 +515,8 @@ def make_plan(structures, trends, vol, vol_1h=None):
     plan = {
         "bias": "LONG" if aligned else "MIXED_OR_NO_LONG_BIAS",
         "decision": "WAIT",
+        "actionability": "NOT_ACTIONABLE_WAITING_FOR_CONFIRMATION",
+        "entry_zone_role": "CONDITIONAL_REFERENCE_NOT_AN_ENTRY",
         "entry_zone": None, "stop_loss_reference": None, "take_profit_1": None,
         "take_profit_2": None, "invalidation": None,
         "conditions": [
@@ -560,6 +570,7 @@ def make_plan(structures, trends, vol, vol_1h=None):
         ((pullback_contracting and support_retest_held and recovery_confirmed) or breakout_retest_confirmed)
     ):
         plan["decision"] = "SETUP_IN_REVIEW"
+        plan["actionability"] = "MANUAL_REVIEW_REQUIRED_NOT_AN_ORDER"
         plan["reason"] = "Contexto 1D/4H/1H alineado, retroceso con volumen menor y soporte defendido; revisar ejecución manual y riesgo."
     else:
         plan["reason"] = "Hay zona de soporte, pero falta evidencia conjunta de retest defendido, recuperación compradora y/o volumen de retroceso contraído."
@@ -766,16 +777,32 @@ def main():
         result["trend_alignment"] = trends
         result["impulse_pullback_volume"] = vol
         result["volume_analysis_by_timeframe"] = volume_by_timeframe
-        result["operational_plan"] = make_plan(structures, trends, vol, volume_by_timeframe["1h"])
         gap_counts = {
             tf: sum(max(0, (result["candles"][tf][i]["time"] -
                             result["candles"][tf][i-1]["time"]) // INTERVAL_MS[tf] - 1)
                    for i in range(1, len(result["candles"][tf])))
             for tf in result["candles"]
         }
+        recent_gap_counts = {
+            "15m_last_16_bars": count_recent_gaps(result["candles"]["15m"], "15m", 16),
+            "1h_last_6_bars": count_recent_gaps(result["candles"]["1h"], "1h", 6),
+            "4h_last_3_bars": count_recent_gaps(result["candles"]["4h"], "4h", 3)
+        }
+        result["operational_plan"] = make_plan(structures, trends, vol, volume_by_timeframe["1h"])
+        if any(recent_gap_counts.values()):
+            plan = result["operational_plan"]
+            plan["decision"] = "WAIT"
+            plan["actionability"] = "BLOCKED_RECENT_DATA_GAPS"
+            plan["entry_zone"] = None
+            plan["stop_loss_reference"] = None
+            plan["take_profit_1"] = None
+            plan["take_profit_2"] = None
+            plan["invalidation"] = None
+            plan["reason"] = "Hay huecos en velas recientes de 15m/1h/4h; no publicar un plan operativo hasta recuperar continuidad."
         result["data_quality"] = {
             "candles_by_interval": {tf: len(cs) for tf, cs in result["candles"].items()},
             "missing_interval_count": gap_counts,
+            "recent_missing_interval_count": recent_gap_counts,
             "oldest_15m_utc": datetime.fromtimestamp(result["candles"]["15m"][0]["time"]/1000, timezone.utc).isoformat(),
             "newest_15m_utc": datetime.fromtimestamp(result["candles"]["15m"][-1]["time"]/1000, timezone.utc).isoformat(),
             "history_15m_hours": round((result["candles"]["15m"][-1]["time"] - result["candles"]["15m"][0]["time"])/3_600_000, 2),
