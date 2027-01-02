@@ -488,6 +488,7 @@ def make_plan(structures, trends, vol):
         swing.get("pullback_volume_contracting") is True
     )
     recovery_confirmed = vol.get("bullish_recovery_confirmed") is True
+    breakout_retest_confirmed = vol.get("breakout_retest", {}).get("status") == "CONFIRMED"
     plan = {
         "bias": "LONG" if aligned else "MIXED_OR_NO_LONG_BIAS",
         "decision": "WAIT",
@@ -503,6 +504,7 @@ def make_plan(structures, trends, vol):
         "volume_evidence": {
             "pullback_volume_contracting": pullback_contracting,
             "bullish_recovery_confirmed": recovery_confirmed,
+            "breakout_retest_confirmed": breakout_retest_confirmed,
             "volume_state_proxy": vol.get("volume_state_proxy"),
             "effort_vs_result": vol.get("effort_vs_result"),
         },
@@ -531,12 +533,15 @@ def make_plan(structures, trends, vol):
 
     distance_to_support_pct = (price / high - 1) * 100 if high > 0 else float("inf")
     support_retest_held = vol.get("support_retest_held") is True
-    if distance_to_support_pct > 2.5:
+    if price < low:
+        plan["decision"] = "WAIT"
+        plan["reason"] = "El precio vivo está por debajo de la zona de soporte candidata; no tratarla como soporte defendido."
+    elif distance_to_support_pct > 2.5 and not breakout_retest_confirmed:
         plan["decision"] = "WAIT_PULLBACK"
         plan["reason"] = "Precio separado más de 2.5% del soporte; esperar retest, no perseguir."
     elif (
-        trends["1h"]["state"] == "BULLISH" and pullback_contracting and
-        support_retest_held and recovery_confirmed
+        trends["1h"]["state"] == "BULLISH" and
+        ((pullback_contracting and support_retest_held and recovery_confirmed) or breakout_retest_confirmed)
     ):
         plan["decision"] = "SETUP_IN_REVIEW"
         plan["reason"] = "Contexto 1D/4H/1H alineado, retroceso con volumen menor y soporte defendido; revisar ejecución manual y riesgo."
