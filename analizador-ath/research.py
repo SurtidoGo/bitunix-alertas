@@ -366,11 +366,17 @@ def assess_unlock_schedule(news_flags, curated_references=None):
                 amounts.add(round(float(match), 4))
             except ValueError:
                 pass
-        for match in re.findall(
-            r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?!\d)",
-            title, flags=re.I
-        ):
-            dates.add(f"{match[0]} {int(match[1])}")
+        month_pattern = (
+            r"\\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+            r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+            r"\\s+(?:(\\d{1,2})(?:,?\\s+(20\\d{2}))?|(20\\d{2}))\\b"
+        )
+        for match in re.findall(month_pattern, title, flags=re.I):
+            month, day, day_year, month_year = match
+            if month_year:
+                dates.add(f"{month} {month_year}")
+            else:
+                dates.add(f"{month} {int(day)}" + (f" {day_year}" if day_year else ""))
     curated_references = curated_references or []
     for reference in curated_references:
         amount = number_or_none(reference.get("reported_amount_millions"))
@@ -389,7 +395,7 @@ def assess_unlock_schedule(news_flags, curated_references=None):
         else:
             amount_groups[-1].append(amount)
     amount_conflict = len(amount_groups) > 1
-    conflict = amount_conflict or len(dates) > 1
+    # Different dates can be separate scheduled tranches, not a contradiction.\n    # Distinct reported amounts still require primary-source review.\n    conflict = amount_conflict
     return {
         "status": "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION"
                   if conflict else "UNVERIFIED_REPORTS_FOUND"
