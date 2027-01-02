@@ -72,3 +72,13 @@ Referencias de investigación y documentación:
 - Silantyev (2019), *Order flow analysis of cryptocurrency markets*.
 
 Nota: estos estudios justifican qué variables merece la pena observar, no demuestran que los filtros de esta implementación sean rentables en 15 minutos. La validación decisiva será cronológica y fuera de muestra.
+
+
+## Refuerzo de consistencia y volumen (02-ene-2027)
+- La señal clásica exige régimen direccional confirmado en 4H y 1H: EMA20/EMA50 alineadas, cierre al lado correcto de EMA20 y pendiente EMA50 a favor. Reduce cambios LONG/SHORT causados por cruces aislados.
+- La vela cerrada de confirmación 15M debe tener volumen relativo (RVOL) mínimo de 1,20x frente a su media móvil de 20 velas. Se muestra RVOL 1H y 15M por separado.
+- Las rupturas Supply/Demand del monitor y los dobles techos/suelos requieren también RVOL 15M mínimo de 1,20x, además de cierre y cuerpo direccionales.
+- Una ruptura pierde vigencia si no retestea en 8 velas 15M; tras el primer retesteo no confirmado, se espera como máximo 4 velas 15M adicionales. Los setups vencidos no generan alertas tardías.
+- Los eventos bloqueados por cooldown, régimen 4H o libro de órdenes no se marcan como enviados; permanecen pendientes mientras el setup siga vigente.
+- Antes de escanear se validan el token de Telegram y el acceso al chat con getMe/getChat, sin enviar mensajes de prueba. Los errores de Telegram se registran sin imprimir la URL que contiene el token.
+- Estos umbrales son filtros heurísticos, no un edge demostrado. El RVOL de velas OHLCV no es CVD/Delta ni identifica flujo institucional. Debe medirse el resultado fuera de muestra con comisiones y deslizamiento.
