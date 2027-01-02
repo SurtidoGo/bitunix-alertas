@@ -10,6 +10,8 @@ GitHub Actions → **Analizador ATH - estructura y plan** → Run workflow.
 
 ## Datos de mercado y calidad
 
+- Estados: `ANALYSIS_READY` indica cobertura sin huecos detectados en las ventanas verificadas; `ANALYSIS_READY_WITH_GAPS` indica que el cálculo pudo completarse, pero faltan intervalos históricos y sus niveles/volumen deben tratarse con cautela. `DATA_INSUFFICIENT` significa que no se pudo completar el análisis mínimo.
+
 - Fuente principal: API pública Bitunix Futures (`fapi.bitunix.com`), sin claves privadas.
 - Velas cerradas 15m, 1h, 4h y 1D. El campo `quoteVol` se interpreta como volumen cotizado/turnover en USDT; `baseVol` como cantidad del activo.
 - Paginación hacia atrás con `endTime` exclusivo. Las páginas cortas no terminan por sí solas la descarga.
@@ -33,9 +35,11 @@ El volumen se evalúa por contexto y siempre junto con el comportamiento del pre
 2. **Volumen y localización del cierre:** dirección de vela, porcentaje de cierre dentro del rango, cuerpo/mechas y rango frente a ATR.
 3. **Esfuerzo vs resultado:** detecta velas de volumen inusualmente alto con poco avance o rechazo. Puede sugerir absorción/indecisión; no identifica quién absorbió.
 4. **OBV direccional proxy y CMF20 proxy:** aproximaciones calculadas con velas OHLCV. No son flujo de órdenes ni delta agresor.
-5. **Multitemporalidad:** el contexto de volumen se calcula por separado en 15m, 1h y 4h; el plan usa 15m para gatillo y 1h como filtro adicional.\n6. **Impulso y retroceso:** intenta segmentar un swing reciente real entre extremos de precio y compara volumen cotizado medio. Si no hay retroceso identificable, lo declara; no llama pullback a las cuatro velas siguientes de forma automática.
+5. **Multitemporalidad:** el contexto de volumen se calcula por separado en 15m, 1h y 4h; el plan usa 15m para gatillo y 1h como filtro adicional.
+6. **Impulso y retroceso:** intenta segmentar un swing reciente real entre extremos de precio y compara volumen cotizado medio. Si no hay retroceso identificable, lo declara; no llama pullback a las cuatro velas siguientes de forma automática.
 7. **Ruptura + retest:** busca cierre por encima del máximo reciente con RVOL elevado, retest del nivel con menor volumen y confirmación posterior. Los umbrales (1.5x para ruptura, 1.2x para confirmación, 0.85x para el retest) son filtros heurísticos iniciales, no leyes del mercado ni parámetros optimizados.
-8. **Flujo público de operaciones:** toma una muestra breve del canal WebSocket `trade` de Bitunix y suma el notional de lados reportados buy/sell. Se informa como muestra local y no como CVD histórico; si hay menos de 20 operaciones se marca LOW_SAMPLE. No es filtro autónomo de entrada.\n9. **Defensa de soporte:** no permite pasar a SETUP_IN_REVIEW solo porque haya contracción de volumen; exige retest observable, recuperación confirmada y alineación de marcos mayores.
+8. **Flujo público de operaciones:** toma una muestra breve del canal WebSocket `trade` de Bitunix y suma el notional de lados reportados buy/sell. Se informa como muestra local y no como CVD histórico; si hay menos de 20 operaciones se marca LOW_SAMPLE. No es filtro autónomo de entrada.
+9. **Defensa de soporte:** no permite pasar a SETUP_IN_REVIEW solo porque haya contracción de volumen; exige retest observable, recuperación confirmada y alineación de marcos mayores.
 
 ### Interpretación prudente
 
