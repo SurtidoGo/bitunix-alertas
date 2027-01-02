@@ -34,20 +34,36 @@ class AnalyzerTests(unittest.TestCase):
         self.assertIn("order_blocks", result)
         self.assertIn("liquidity_pools", result)
 
-    def test_volume_diagnostic_flags_contraction(self):
-        rows = []
-        # Impulse candles on elevated volume, followed by a quieter pullback.
-        for i in range(4):
-            p = 10 + i
-            rows.append(candle(i, p, p + 1, p - .1, p + .9, 3000))
-        for i in range(4, 8):
-            p = 13 - (i - 4) * .2
-            rows.append(candle(i, p, p + .1, p - .5, p - .3, 1000))
-        for i in range(8, 24):
-            rows.append(candle(i, 12, 12.2, 11.8, 12.05, 900))
+    def test_volume_uses_robust_relative_volume_and_does_not_call_doji_buying(self):
+        rows = [candle(i, 10, 10.2, 9.8, 10, 1000) for i in range(23)]
+        rows.append(candle(23, 10, 11, 9, 10, 5000))
         result = ath.volume_diagnostics(rows)
-        self.assertIn(result["status"], ("OK", "INVALID_VOLUME"))
-        self.assertIn("pullback_to_impulse_volume_ratio", result)
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["latest_candle"]["relative_volume"], 5.0)
+        self.assertEqual(result["latest_candle"]["close_location_pct"], 50.0)
+        self.assertFalse(result["bullish_recovery_confirmed"])
+        self.assertEqual(result["effort_vs_result"], "HIGH_VOLUME_LOW_PROGRESS")
+        self.assertIn("no son CVD", " ".join(result["limitations"]))
+
+    def test_volume_identifies_lower_volume_retracement_candidate(self):
+        rows = []
+        for i in range(8):
+            rows.append(candle(i, 10, 10.2, 9.8, 10.05, 1000))
+        for i in range(4):
+            p = 10.0 + i * 0.8
+            rows.append(candle(8+i, p, p+0.9, p-0.1, p+0.7, 3000))
+        for i in range(4):
+            p = 12.4 - i * 0.2
+            rows.append(candle(12+i, p, p+0.1, p-0.5, p-0.3, 700))
+        result = ath.volume_diagnostics(rows)
+        self.assertEqual(result["swing_volume_analysis"]["status"], "PULLBACK_CANDIDATE")
+        self.assertEqual(result["swing_volume_analysis"]["direction"], "LONG")
+        self.assertTrue(result["swing_volume_analysis"]["pullback_volume_contracting"])
+
+    def test_volume_rejects_missing_or_zero_quote_volume(self):
+        rows = [candle(i, 10, 10.2, 9.8, 10.05, 0) for i in range(24)]
+        result = ath.volume_diagnostics(rows)
+        self.assertEqual(result["status"], "INVALID_VOLUME")
 
     def test_insufficient_history_does_not_produce_entry(self):
         structures = {
