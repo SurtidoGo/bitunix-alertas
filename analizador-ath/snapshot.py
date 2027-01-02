@@ -41,7 +41,11 @@ def fetch_klines(symbol, interval, days):
     cutoff = now_ms - days * 86_400_000
     end = (now_ms // step) * step
     rows = {}
-    max_pages = min(3000, wanted + 10)
+    # Bound requests even when the exchange repeatedly returns tiny pages.
+    # Short pages are still followed, but a pathological API response must not
+    # turn a 7-day scan into hundreds of sequential requests. Coverage checks
+    # below will mark an incomplete window rather than pretending it is complete.
+    max_pages = min(100, max(10, math.ceil(wanted / LIMIT) * 4))
 
     for _ in range(max_pages):
         remaining = wanted - len(rows)
