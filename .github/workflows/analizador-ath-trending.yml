@@ -6,6 +6,7 @@ on:
     paths:
       - "analizador-ath/trending.py"
       - "analizador-ath/snapshot.py"
+      - "analizador-ath/test_snapshot.py"
       - ".github/workflows/analizador-ath-trending.yml"
   workflow_dispatch:
     inputs:
