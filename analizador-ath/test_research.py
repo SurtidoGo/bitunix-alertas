@@ -211,18 +211,21 @@ class ResearchTests(unittest.TestCase):
         xml = b"""<?xml version='1.0'?><rss><channel>
         <item><title>Magma Finance update</title><link>https://example.com/news</link>
         <pubDate>Thu, 01 Jan 2027 10:00:00 GMT</pubDate><source>Example News</source></item>
+        <item><title>Magma Finance later update</title><link>https://example.com/later</link>
+        <pubDate>Fri, 02 Jan 2027 10:00:00 GMT</pubDate><source>Example News</source></item>
         <item><title>Pi Network token unlock</title><link>https://example.com/unrelated</link>
         <pubDate>Thu, 01 Jan 2027 09:00:00 GMT</pubDate><source>Other News</source></item>
         </channel></rss>"""
         with patch.object(research.urllib.request, "urlopen", side_effect=[
-            io.BytesIO(xml), io.BytesIO(xml)
+            io.BytesIO(xml), io.BytesIO(xml), io.BytesIO(xml)
         ]):
             result = research.google_news_rss("Magma Finance", "MAGMA")
-        self.assertEqual(result["result_count"], 1)
-        self.assertEqual(len(result["queries"]), 2)
+        self.assertEqual(result["result_count"], 2)
+        self.assertEqual(len(result["queries"]), 3)
         self.assertIn("unlock", result["queries"][1])
-        self.assertEqual(result["items"][0]["publisher"], "Example News")
-        self.assertEqual(result["items"][0]["url"], "https://example.com/news")
+        self.assertIn("January", result["queries"][2])
+        self.assertEqual(result["items"][0]["url"], "https://example.com/later")
+        self.assertEqual(result["items"][1]["publisher"], "Example News")
 
     def test_contract_pair_requires_chain_and_address(self):
         with patch.object(research, "request_json", return_value=[]):
