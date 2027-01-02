@@ -50,6 +50,23 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["ranking_method"], "PRICE_PROXIMITY_HEURISTIC_NOT_IDENTITY_PROOF")
         self.assertEqual(result["identity_status"], "UNVERIFIED_SYMBOL_MATCHES")
 
+    def test_dex_candidate_list_deduplicates_multiple_pools_for_same_token(self):
+        payload = {"pairs": [
+            {"chainId": "sui", "baseToken": {"symbol": "MAGMA", "address": "0xabc"},
+             "quoteToken": {"symbol": "USDC"}, "priceUsd": "3.40", "liquidity": {"usd": 1000}},
+            {"chainId": "sui", "baseToken": {"symbol": "MAGMA", "address": "0xabc"},
+             "quoteToken": {"symbol": "USDC"}, "priceUsd": "3.44", "liquidity": {"usd": 500}},
+            {"chainId": "solana", "baseToken": {"symbol": "MAGMA", "address": "different"},
+             "quoteToken": {"symbol": "USDC"}, "priceUsd": "3.43", "liquidity": {"usd": 800}}
+        ]}
+        with patch.object(research, "request_json", return_value=payload):
+            result = research.dexscreener_search("MAGMAUSDT", reference_price=3.45)
+        self.assertEqual(result["pair_candidate_count"], 3)
+        self.assertEqual(result["unique_token_candidate_count"], 2)
+        self.assertEqual(result["candidate_count"], 2)
+        self.assertEqual(result["candidates"][0]["base_token"]["address"], "0xabc")
+        self.assertEqual(result["candidates"][0]["price_usd"], "3.44")
+
     def test_optional_sources_report_missing_configuration(self):
         with patch.dict(research.os.environ, {}, clear=True):
             report = research.build_report("MAGMA")
