@@ -636,6 +636,7 @@ def capture_public_trade_flow(symbol, duration_seconds=12):
     trades = []
     ws = None
     started = time.monotonic()
+    sample_started_at = datetime.now(timezone.utc).isoformat()
     try:
         ws = websocket.create_connection(
             "wss://fapi.bitunix.com/public/", timeout=4, enable_multithread=True
@@ -680,6 +681,8 @@ def capture_public_trade_flow(symbol, duration_seconds=12):
                 pass
     result = aggregate_trade_flow(trades, duration_seconds)
     result["sample_seconds_elapsed"] = round(time.monotonic() - started, 2)
+    result["sample_started_at"] = sample_started_at
+    result["sample_finished_at"] = datetime.now(timezone.utc).isoformat()
     return result
 
 def main():
@@ -784,8 +787,8 @@ def main():
         }
         if not result["data_quality"]["history_15m_window_complete"]:
             result["warnings"].append(
-                "El contrato no devolvió todo el histórico 15m solicitado; se informa el rango realmente disponible. "
-                "Puede tratarse de un listado reciente o de histórico limitado por Bitunix."
+                "El histórico 15m no es continuo o no cubre completamente la ventana solicitada; revisar missing_interval_count. "
+                "Los huecos pueden reflejar intervalos no devueltos por la API; no asumir continuidad."
             )
         if result["data_quality"]["latest_15m_candle_age_minutes"] > 30:
             result["warnings"].append("La última vela 15m cerrada está retrasada más de 30 minutos; verificar frescura antes de operar.")
