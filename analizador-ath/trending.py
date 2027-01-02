@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Discover and analyze Bitunix USDT perpetual trending candidates using public endpoints."""
-# Scanner version: 1.1.2
+# Scanner version: 1.2.0
 import argparse
 import json
 import math
@@ -22,6 +22,38 @@ def as_float(value, default=0.0):
         return default
 
 
+# Explicit commodity-underlying aliases seen in derivatives markets. Keep this
+# exact-base list conservative to avoid excluding unrelated crypto tickers.
+COMMODITY_BASES = {
+    "NATGAS", "NG", "GAS", "XAU", "XAG", "XPT", "XPD",
+    "GOLD", "SILVER", "PLATINUM", "PALLADIUM",
+    "OIL", "WTI", "BRENT", "CL", "BZ", "USOIL", "UKOIL",
+    "COPPER", "HG", "ALUMINUM", "ALUMINIUM", "ZINC", "NICKEL",
+    "LEAD", "TIN", "CORN", "WHEAT", "SOYBEAN", "SUGAR",
+    "COFFEE", "COCOA", "COTTON", "LUMBER", "URANIUM"
+}
+COMMODITY_HINTS = (
+    "COMMODITY", "PRECIOUS METAL", "CRUDE OIL", "NATURAL GAS",
+    "GOLD", "SILVER", "PLATINUM", "PALLADIUM", "BRENT", "WTI"
+)
+
+
+def is_commodity_contract(symbol, pair):
+    """Exclude known commodity underlyings using exact symbols or pair metadata."""
+    base = str(pair.get("base") or "").upper().strip()
+    normalized_symbol = str(symbol or "").upper().strip()
+    if not base and normalized_symbol.endswith("USDT"):
+        base = normalized_symbol[:-4]
+    if base in COMMODITY_BASES:
+        return True, f"commodity_base:{base}"
+    metadata = " ".join(str(pair.get(key, "")) for key in (
+        "assetType", "asset_type", "category", "underlyingType",
+        "underlying_type", "productType", "product_type", "name", "description"
+    )).upper()
+    if any(hint in metadata for hint in COMMODITY_HINTS):
+        return True, "commodity_metadata"
+    return False, None
+
 def discover_candidates(limit=20, universe=100):
     # Public Bitunix endpoints; no API key or account access is used.
     from snapshot import get_json
@@ -36,6 +68,7 @@ def discover_candidates(limit=20, universe=100):
         if isinstance(row, dict)
     }
     candidates = []
+    excluded_commodities = 0
     for row in tickers:
         if not isinstance(row, dict):
             continue
@@ -44,6 +77,10 @@ def discover_candidates(limit=20, universe=100):
         if not symbol.endswith("USDT") or not pair:
             continue
         if str(pair.get("symbolStatus", "OPEN")).upper() != "OPEN":
+            continue
+        commodity, _ = is_commodity_contract(symbol, pair)
+        if commodity:
+            excluded_commodities += 1
             continue
         last = as_float(row.get("lastPrice") or row.get("last") or row.get("markPrice"))
         opened = as_float(row.get("open"))
@@ -70,10 +107,11 @@ def discover_candidates(limit=20, universe=100):
         })
     # Restrict to the most liquid universe first, then rank by movement x liquidity.
     liquid = sorted(candidates, key=lambda x: x["quote_volume_24h_usdt"], reverse=True)[:max(limit, universe)]
-    ranked = sorted(liquid, key=lambda x: (
-        x["long_momentum_eligible"], x["score"], x["quote_volume_24h_usdt"]
-    ), reverse=True)
-    return ranked[:limit], len(candidates), len(liquid)
+    # This scanner is explicitly LONG-oriented: do not fill the Top 20 with
+    # falling/flat assets. If fewer than 20 qualify, report fewer candidates.
+    positive = [x for x in liquid if x["long_momentum_eligible"]]
+    ranked = sorted(positive, key=lambda x: (x["score"], x["quote_volume_24h_usdt"]), reverse=True)
+    return ranked[:limit], len(candidates), len(liquid), excluded_commodities
 
 
 def compact_result(candidate, analysis):
@@ -146,7 +184,7 @@ def main():
         parser.error("limit 1-50, days 2-30 y universe >= limit son obligatorios.")
 
     started = datetime.now(timezone.utc)
-    candidates, exchange_count, liquid_count = discover_candidates(args.limit, args.universe)
+    candidates, exchange_count, liquid_count, excluded_commodities = discover_candidates(args.limit, args.universe)
     results = []
     for index, candidate in enumerate(candidates, 1):
         symbol = candidate["symbol"]
@@ -188,12 +226,15 @@ def main():
             "analyzed": len(results),
             "ranking_method": "Top liquid universe by 24h quoteVol, then positive 24h price change % * log10(24h quoteVol USDT + 1); negative movers are fallback/context only. Heuristic ranking, not probability.",
             "positive_momentum_candidates": sum(1 for x in results if x.get("long_momentum_eligible")),
-            "negative_or_flat_fallbacks": sum(1 for x in results if not x.get("long_momentum_eligible"))
+            "negative_or_flat_fallbacks": 0,
+            "commodity_contracts_excluded": excluded_commodities,
+            "positive_momentum_in_liquid_universe": sum(1 for x in candidates if x.get("long_momentum_eligible"))
         },
         "settings": {"history_days": args.days, "timeframes": ["15m", "1h", "4h", "1d"]},
         "results": results,
         "limitations": [
-            "Trending se define aquí mediante momentum positivo de 24h ponderado por liquidez dentro del universo de contratos USDT más líquidos; si hay menos de 20 positivos, se completan plazas con neutrales/negativos claramente etiquetados como contexto, no como candidatos LONG.",
+            "Top 20 LONG: solo contratos USDT abiertos con variación positiva de 24h dentro del universo líquido; si hay menos de 20, se publican menos, nunca se rellenan con monedas bajistas/neutrales.",
+            "Se excluyen materias primas mediante lista conservadora de subyacentes conocidos y metadatos del contrato; revisar la lista si Bitunix añade nuevos símbolos de commodities.",
             "Los cruces SMA20/SMA50 son detectores técnicos retrospectivos/proximidad, no predicciones.",
             "Los análisis individuales pueden quedar DATA_INSUFFICIENT; no se rellenan datos faltantes ni se inventan entradas.",
             "OHLCV y sus proxies no son CVD/delta agresor. Order blocks y pools de liquidez son heurísticos.",
