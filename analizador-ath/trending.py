@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Discover and analyze Bitunix USDT perpetual trending candidates using public endpoints."""
-# Scanner version: 1.3.1
+# Scanner version: 1.4.0
 import argparse
 import json
 import math
@@ -81,7 +81,7 @@ def is_non_crypto_fund_contract(symbol, pair):
         return True, "non_crypto_fund_metadata"
     return False, None
 
-def discover_candidates(limit=20, universe=400):
+def discover_candidates(limit=20, universe=400, candidate_limit=None):
     # Public Bitunix endpoints; no API key or account access is used.
     from snapshot import get_json
 
@@ -143,7 +143,7 @@ def discover_candidates(limit=20, universe=400):
     # falling/flat assets. If fewer than 20 qualify, report fewer candidates.
     positive = [x for x in liquid if x["long_momentum_eligible"]]
     ranked = sorted(positive, key=lambda x: (x["score"], x["quote_volume_24h_usdt"]), reverse=True)
-    return ranked[:limit], len(candidates), len(liquid), excluded_commodities, excluded_non_crypto_funds, len(positive)
+    return ranked[:(candidate_limit or limit)], len(candidates), len(liquid), excluded_commodities, excluded_non_crypto_funds, len(positive)
 
 
 def compact_result(candidate, analysis):
@@ -181,6 +181,15 @@ def compact_result(candidate, analysis):
         "bias": plan.get("bias"),
         "reason": plan.get("reason"),
         "trend_states": states,
+        "trend_details": {
+            tf: {
+                "state": trends.get(tf, {}).get("state"),
+                "macd_state": trends.get(tf, {}).get("macd_state"),
+                "macd_signal_state": trends.get(tf, {}).get("macd_signal_state"),
+                "sma20_slope_pct": trends.get(tf, {}).get("sma20_slope_pct_5_bars")
+            } for tf in ("1d", "4h", "1h", "15m")
+        },
+        "funding_guard": plan.get("funding_guard", {}),
         "moving_average_cross": cross_statuses,
         "price_vs_sma20_pct": price_vs_sma20,
         "extension_state": (
@@ -204,6 +213,74 @@ def compact_result(candidate, analysis):
     }
 
 
+def setup_quality(result):
+    """Heuristic watchlist quality score; explicitly not a win probability."""
+    if result.get("analysis_status") not in ("ANALYSIS_READY", "ANALYSIS_READY_WITH_GAPS"):
+        return {"score": 0, "label": "DATA_INSUFFICIENT", "factors": ["Análisis incompleto; no clasificar como oportunidad."]}
+    score = 25
+    factors = []
+    states = result.get("trend_states", {})
+    details = result.get("trend_details", {})
+    for tf, points in (("1d", 10), ("4h", 10), ("1h", 5), ("15m", 5)):
+        state = states.get(tf)
+        if state == "BULLISH":
+            score += points
+            factors.append(f"{tf}: estructura alcista (+{points})")
+        elif state == "BEARISH":
+            score -= min(points, 5)
+            factors.append(f"{tf}: estructura bajista (-{min(points, 5)})")
+        macd = details.get(tf, {})
+        if tf in ("1d", "4h"):
+            if macd.get("macd_state") == "BULLISH" and macd.get("macd_signal_state") == "BULLISH":
+                score += 3
+                factors.append(f"{tf}: MACD y señal alcistas (+3)")
+            elif macd.get("macd_state") == "BEARISH" or macd.get("macd_signal_state") == "BEARISH":
+                score -= 3
+                factors.append(f"{tf}: MACD contrario (-3)")
+    pullback = result.get("pullback_volume", {})
+    if pullback.get("status") == "PULLBACK_CANDIDATE":
+        ratio = pullback.get("pullback_to_impulse_volume_ratio")
+        if pullback.get("direction") == "LONG" and pullback.get("pullback_volume_contracting") is True:
+            score += 12
+            factors.append("Retroceso LONG con volumen decreciente (+12)")
+            if isinstance(ratio, (int, float)) and ratio <= 0.70:
+                score += 3
+                factors.append("Contracción de volumen marcada (+3)")
+        elif pullback.get("direction") == "SHORT":
+            score -= 12
+            factors.append("El swing detectado es SHORT, no un retroceso LONG (-12)")
+        else:
+            score -= 7
+            factors.append("El retroceso no confirma contracción de volumen (-7)")
+    retest_status = result.get("breakout_retest", {}).get("status")
+    if retest_status == "CONFIRMED":
+        score += 14
+        factors.append("Ruptura + retest + confirmación (+14)")
+    elif retest_status == "RETEST_HELD_WAIT_CONFIRMATION":
+        score += 7
+        factors.append("Retest defendido, falta confirmación (+7)")
+    extension = result.get("extension_state")
+    if extension == "SEVERE":
+        score -= 20
+        factors.append("Extensión severa: penaliza perseguir precio (-20)")
+    elif extension == "WATCH":
+        score -= 7
+        factors.append("Extensión moderada: cautela (-7)")
+    recent_gaps = result.get("data_quality", {}).get("recent_missing_interval_count", {})
+    gap_count = sum(int(v or 0) for v in recent_gaps.values())
+    if gap_count:
+        penalty = min(12, gap_count * 4)
+        score -= penalty
+        factors.append(f"Huecos recientes ({gap_count}) (-{penalty})")
+    funding = result.get("funding_guard", {})
+    if funding.get("high_positive_funding_blocks_long"):
+        score -= 5
+        factors.append("Funding positivo elevado (-5)")
+    score = max(0, min(100, round(score)))
+    label = "FAVORABLE_WATCH" if score >= 65 else "MIXED_WATCH" if score >= 45 else "LOW_PRIORITY"
+    return {"score": score, "label": label, "factors": factors}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=20)
@@ -216,7 +293,12 @@ def main():
         parser.error("limit 1-50, days 2-30 y universe >= limit son obligatorios.")
 
     started = datetime.now(timezone.utc)
-    candidates, exchange_count, liquid_count, excluded_commodities, excluded_non_crypto_funds, positive_in_liquid = discover_candidates(args.limit, args.universe)
+    # Analyze a wider positive-momentum pool, then select the best 20 by
+    # structure, pullback quality, retest, extension and recent data continuity.
+    candidate_pool = min(50, max(args.limit * 2, args.limit))
+    candidates, exchange_count, liquid_count, excluded_commodities, excluded_non_crypto_funds, positive_in_liquid = discover_candidates(
+        args.limit, args.universe, candidate_pool
+    )
     results = []
     for index, candidate in enumerate(candidates, 1):
         symbol = candidate["symbol"]
@@ -237,15 +319,30 @@ def main():
         print(f"[{index}/{len(candidates)}] {symbol}: {results[-1]['analysis_status']} / {results[-1]['decision']}", flush=True)
         time.sleep(max(0.0, args.pause))
 
-    # Rank actionable setups first, but retain all 20 and show WAIT reasons.
-    priority = {"LONG": 0, "SETUP_IN_REVIEW": 1, "WAIT_PULLBACK": 2, "WAIT": 3}
-    results.sort(key=lambda x: (
-        not x.get("long_momentum_eligible", False),
-        priority.get(x.get("decision"), 4),
+    # Rank by multi-factor setup quality. A severe WAIT_PULLBACK must not
+    # outrank a healthy, aligned and contracting pullback simply by status.
+    for item in results:
+        quality = setup_quality(item)
+        item["setup_quality_score"] = quality["score"]
+        item["setup_quality_label"] = quality["label"]
+        item["setup_quality_factors"] = quality["factors"]
+    ready_results = [x for x in results if x.get("analysis_status") in ("ANALYSIS_READY", "ANALYSIS_READY_WITH_GAPS")]
+    failed_results = [x for x in results if x not in ready_results]
+    ready_results.sort(key=lambda x: (
+        -x.get("setup_quality_score", 0),
         x.get("extension_state") == "SEVERE",
-        not x.get("bullish_cross_watch", False),
         -x.get("score", 0)
     ))
+    selected_results = ready_results[:args.limit]
+    screened_out = [
+        {"symbol": x.get("symbol"), "analysis_status": x.get("analysis_status"),
+         "setup_quality_score": x.get("setup_quality_score"), "reason": x.get("reason")}
+        for x in ready_results[args.limit:]
+    ] + [
+        {"symbol": x.get("symbol"), "analysis_status": x.get("analysis_status"),
+         "setup_quality_score": 0, "reason": x.get("reason")}
+        for x in failed_results
+    ]
     report = {
         "schema_version": "1.0",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -255,8 +352,11 @@ def main():
             "eligible_open_usdt_crypto_contracts_above_min_volume": exchange_count,
             "liquid_universe_considered": liquid_count,
             "requested_top": args.limit,
+            "candidate_pool_analyzed": len(results),
             "analyzed": len(results),
-            "ranking_method": "Top liquid universe by 24h quoteVol, then positive 24h price change % * log10(24h quoteVol USDT + 1). Negative and flat movers are excluded. Heuristic ranking, not probability.",
+            "selected_after_quality_ranking": len(selected_results),
+            "screened_out_after_quality_ranking": len(screened_out),
+            "ranking_method": "First select positive 24h momentum with minimum liquidity, analyze up to 2x the requested count, then rank by multi-timeframe trend/MACD, LONG pullback volume contraction, breakout-retest, extension and recent data continuity. Heuristic watchlist score, not probability.",
             "positive_momentum_candidates": sum(1 for x in results if x.get("long_momentum_eligible")),
             "negative_or_flat_fallbacks": 0,
             "requested_liquid_universe": args.universe,
@@ -268,9 +368,11 @@ def main():
             "positive_momentum_in_liquid_universe": positive_in_liquid
         },
         "settings": {"history_days": args.days, "timeframes": ["15m", "1h", "4h", "1d"]},
-        "results": results,
+        "results": selected_results,
+        "screened_out": screened_out,
         "limitations": [
-            "Top 20 LONG: solo contratos USDT abiertos, variación positiva de 24h y volumen cotizado mínimo de 250.000 USDT; excluye materias primas y productos ETF/índices conocidos. Si hay menos de 20, se publican menos, nunca se rellenan con activos bajistas/neutrales.",
+            "Top 20 LONG: analiza hasta 40 candidatos positivos (para limit=20) y selecciona hasta 20 por calidad técnica. Si hay menos de 20 análisis utilizables, publica menos; nunca rellena con activos bajistas, neutrales o análisis fallidos.",
+            "setup_quality_score es una puntuación heurística de ordenación, no una probabilidad de ganar ni una rentabilidad esperada.",
             "Se excluyen materias primas mediante lista conservadora de subyacentes conocidos y metadatos del contrato; revisar la lista si Bitunix añade nuevos símbolos de commodities.",
             "Los cruces SMA20/SMA50 son detectores técnicos retrospectivos/proximidad, no predicciones.",
             "Los análisis individuales pueden quedar DATA_INSUFFICIENT; no se rellenan datos faltantes ni se inventan entradas.",
