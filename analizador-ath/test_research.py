@@ -174,6 +174,13 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("graphql.mainnet.sui.io", request.call_args.args[0])
         self.assertIn("coinMetadata", request.call_args.args[1]["query"])
 
+    def test_onchain_total_supply_is_compared_with_project_stated_max(self):
+        result = research.compare_supply_to_project_max(950000000, 1000000000)
+        self.assertEqual(result["status"], "WITHIN_PROJECT_CLAIM")
+        self.assertEqual(result["onchain_supply_as_pct_of_project_max"], 95.0)
+        over = research.compare_supply_to_project_max(1100000000, 1000000000)
+        self.assertEqual(over["status"], "EXCEEDS_PROJECT_CLAIM")
+
     def test_google_news_rss_parses_title_date_and_publisher(self):
         xml = b"""<?xml version='1.0'?><rss><channel><item>
         <title>Magma Finance update</title><link>https://example.com/news</link>
