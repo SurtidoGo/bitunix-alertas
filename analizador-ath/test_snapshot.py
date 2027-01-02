@@ -23,6 +23,21 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(len(levels), 2)
         self.assertEqual(levels[0]["touches"], 2)
 
+    def test_macd_reports_bullish_and_bearish_momentum(self):
+        rising = [float(i) for i in range(1, 80)]
+        falling = [float(100 - i) for i in range(80)]
+        self.assertEqual(ath.macd_summary(rising)["state"], "BULLISH")
+        self.assertEqual(ath.macd_summary(falling)["state"], "BEARISH")
+        self.assertEqual(ath.macd_summary([1, 2, 3])["state"], "INSUFFICIENT_DATA")
+
+    def test_trend_state_includes_macd_and_sma_slopes(self):
+        rows = [candle(i, 10 + i, 11 + i, 9 + i, 10.5 + i) for i in range(80)]
+        result = ath.trend_state(rows)
+        self.assertEqual(result["state"], "BULLISH")
+        self.assertEqual(result["macd_state"], "BULLISH")
+        self.assertIsNotNone(result["sma20_slope_pct_5_bars"])
+        self.assertIsNotNone(result["macd"]["histogram"])
+
     def test_structure_returns_support_and_resistance(self):
         rows = []
         prices = [10, 11, 10, 12, 10, 11, 10, 13, 11, 12, 11, 14]
@@ -106,6 +121,21 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(plan["decision"], "WAIT")
         self.assertIsNone(plan["entry_zone"])
 
+
+    def test_plan_waits_when_sma_structure_is_bullish_but_macd_is_bearish(self):
+        structures = {
+            "1h": {"last_price": 100, "supports": [], "resistances": [], "atr": 1},
+            "15m": {"last_price": 100, "supports": [], "resistances": [], "atr": 1}
+        }
+        trends = {
+            "1d": {"state": "BULLISH", "macd_state": "BEARISH"},
+            "4h": {"state": "BULLISH", "macd_state": "BULLISH"},
+            "1h": {"state": "BULLISH"}, "15m": {"state": "BULLISH"}
+        }
+        plan = ath.make_plan(structures, trends, {"pullback_volume_contracting": False})
+        self.assertEqual(plan["decision"], "WAIT")
+        self.assertEqual(plan["bias"], "MIXED_OR_NO_LONG_BIAS")
+        self.assertIn("MACD", plan["reason"])
 
     def test_recent_gap_count_detects_missing_bars_in_latest_window(self):
         rows = [candle(i, 10, 11, 9, 10.5) for i in [0, 1, 2, 4, 5, 8]]
