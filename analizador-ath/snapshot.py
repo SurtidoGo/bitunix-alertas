@@ -247,6 +247,20 @@ def structure(candles, reference_price=None):
     }
 
 
+def missing_interval_times(candles, interval, limit=100):
+    step = INTERVAL_MS[interval]
+    missing = []
+    for previous, current in zip(candles, candles[1:]):
+        count = max(0, (current["time"] - previous["time"]) // step - 1)
+        for offset in range(1, count + 1):
+            missing.append(datetime.fromtimestamp(
+                (previous["time"] + step * offset) / 1000, timezone.utc
+            ).isoformat())
+            if len(missing) >= limit:
+                return missing
+    return missing
+
+
 def count_recent_gaps(candles, interval, lookback_bars):
     """Count missing bars inside the most recent lookback window."""
     recent = candles[-max(2, lookback_bars):]
@@ -866,6 +880,10 @@ def main():
         result["data_quality"] = {
             "candles_by_interval": {tf: len(cs) for tf, cs in result["candles"].items()},
             "missing_interval_count": gap_counts,
+            "missing_interval_times_utc": {
+                tf: missing_interval_times(result["candles"][tf], tf)
+                for tf in result["candles"]
+            },
             "recent_missing_interval_count": recent_gap_counts,
             "oldest_15m_utc": datetime.fromtimestamp(result["candles"]["15m"][0]["time"]/1000, timezone.utc).isoformat(),
             "newest_15m_utc": datetime.fromtimestamp(result["candles"]["15m"][-1]["time"]/1000, timezone.utc).isoformat(),
