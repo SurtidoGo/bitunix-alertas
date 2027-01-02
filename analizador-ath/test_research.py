@@ -48,6 +48,9 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["base_token"]["address"], "candidate-close")
         self.assertEqual(result["candidates"][0]["price_distance_from_bitunix_pct"], 0.29)
         self.assertEqual(result["ranking_method"], "PRICE_PROXIMITY_HEURISTIC_NOT_IDENTITY_PROOF")
+        self.assertEqual(result["price_compatible_candidate_count"], 1)
+        self.assertEqual(result["price_compatible_candidates"][0]["base_token"]["address"], "candidate-close")
+        self.assertEqual(result["ticker_collision_count"], 1)
         self.assertEqual(result["identity_status"], "UNVERIFIED_SYMBOL_MATCHES")
 
     def test_dex_candidate_list_deduplicates_multiple_pools_for_same_token(self):
