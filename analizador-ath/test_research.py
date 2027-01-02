@@ -286,14 +286,17 @@ class ResearchTests(unittest.TestCase):
         <pubDate>Thu, 01 Jan 2027 09:00:00 GMT</pubDate><source>Other News</source></item>
         </channel></rss>"""
         with patch.object(research.urllib.request, "urlopen", side_effect=[
-            io.BytesIO(xml), io.BytesIO(xml), io.BytesIO(xml), io.BytesIO(xml)
+            io.BytesIO(xml), io.BytesIO(xml), io.BytesIO(xml),
+            io.BytesIO(xml), io.BytesIO(xml), io.BytesIO(xml)
         ]):
             result = research.google_news_rss("Magma Finance", "MAGMA")
         self.assertEqual(result["result_count"], 2)
-        self.assertEqual(len(result["queries"]), 4)
-        self.assertIn("unlock", result["queries"][1])
-        self.assertIn("January", result["queries"][2])
-        self.assertIn("liquidity", result["queries"][3])
+        self.assertEqual(len(result["queries"]), 6)
+        self.assertIn('"Magma Finance"', result["queries"][0])
+        self.assertIn('"MAGMA"', result["queries"][1])
+        self.assertIn("unlock", result["queries"][2])
+        self.assertIn("January", result["queries"][4])
+        self.assertIn("January", result["queries"][5])
         self.assertEqual(result["items"][0]["url"], "https://example.com/later")
         self.assertEqual(result["items"][1]["publisher"], "Example News")
 
