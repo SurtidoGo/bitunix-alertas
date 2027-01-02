@@ -199,6 +199,37 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(plan["bias"], "MIXED_OR_NO_LONG_BIAS")
         self.assertIn("MACD", plan["reason"])
 
+    def test_plan_blocks_long_review_when_4h_volume_proxy_is_bearish(self):
+        structures = {
+            "1h": {"last_price": 100.5,
+                   "supports": [{"zone_low": 99.5, "zone_high": 100.0}],
+                   "resistances": [{"zone_low": 105, "zone_high": 106, "price": 105.5}],
+                   "atr": 1},
+            "15m": {"last_price": 100.5, "supports": [], "resistances": [], "atr": 1}
+        }
+        trends = {
+            "1d": {"state": "BULLISH", "macd_state": "BULLISH",
+                   "macd_signal_state": "BULLISH", "price_vs_sma20_pct": 5},
+            "4h": {"state": "BULLISH", "macd_state": "BULLISH",
+                   "macd_signal_state": "BULLISH", "price_vs_sma20_pct": 3},
+            "1h": {"state": "BULLISH"}, "15m": {"state": "BULLISH"}
+        }
+        vol = {
+            "swing_volume_analysis": {"status": "PULLBACK_CANDIDATE", "direction": "LONG",
+                                      "pullback_volume_contracting": True},
+            "bullish_recovery_confirmed": True, "support_retest_held": True,
+            "volume_state_proxy": "POSITIVE_PARTICIPATION_PROXY",
+            "breakout_retest": {"status": "NOT_CONFIRMED"}
+        }
+        plan = ath.make_plan(
+            structures, trends, vol,
+            {"volume_state_proxy": "POSITIVE_PARTICIPATION_PROXY"},
+            {"volume_state_proxy": "NEGATIVE_PARTICIPATION_PROXY"}
+        )
+        self.assertEqual(plan["decision"], "WAIT")
+        self.assertFalse(plan["volume_evidence"]["higher_timeframe_volume_not_bearish"])
+        self.assertEqual(plan["volume_evidence"]["4h_volume_state_proxy"], "NEGATIVE_PARTICIPATION_PROXY")
+
     def test_plan_waits_for_pullback_when_price_is_overextended_from_daily_sma20(self):
         structures = {
             "1h": {"last_price": 100, "supports": [], "resistances": [], "atr": 1},
