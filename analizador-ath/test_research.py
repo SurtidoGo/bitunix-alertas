@@ -304,6 +304,20 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["contract"], "abc")
         self.assertEqual(result["pair_count"], 0)
 
+    def test_contract_lookup_rejects_pairs_without_base_token_address(self):
+        payload = [
+            {"chainId": "sui", "baseToken": {"symbol": "MAGMA"},
+             "quoteToken": {"symbol": "USDC"}, "liquidity": {"usd": 900000}},
+            {"chainId": "sui", "baseToken": {"symbol": "MAGMA", "address": "0xwrong"},
+             "quoteToken": {"symbol": "USDC"}, "liquidity": {"usd": 800000}},
+            {"chainId": "sui", "baseToken": {"symbol": "MAGMA", "address": "abc"},
+             "quoteToken": {"symbol": "USDC"}, "liquidity": {"usd": 1000}}
+        ]
+        with patch.object(research, "request_json", return_value=payload):
+            result = research.dexscreener_contract("sui", "abc")
+        self.assertEqual(result["pair_count"], 1)
+        self.assertEqual(result["pairs"][0]["base_token"]["address"], "abc")
+
 
 if __name__ == "__main__":
     unittest.main()
