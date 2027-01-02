@@ -139,6 +139,24 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(plan["bias"], "MIXED_OR_NO_LONG_BIAS")
         self.assertIn("MACD", plan["reason"])
 
+    def test_plan_waits_for_pullback_when_price_is_overextended_from_daily_sma20(self):
+        structures = {
+            "1h": {"last_price": 100, "supports": [], "resistances": [], "atr": 1},
+            "15m": {"last_price": 100, "supports": [], "resistances": [], "atr": 1}
+        }
+        trends = {
+            "1d": {"state": "BULLISH", "macd_state": "BULLISH",
+                   "macd_signal_state": "BULLISH", "price_vs_sma20_pct": 35},
+            "4h": {"state": "BULLISH", "macd_state": "BULLISH",
+                   "macd_signal_state": "BULLISH", "price_vs_sma20_pct": 5},
+            "1h": {"state": "BULLISH"}, "15m": {"state": "BULLISH"}
+        }
+        plan = ath.make_plan(structures, trends, {"pullback_volume_contracting": True})
+        self.assertEqual(plan["decision"], "WAIT_PULLBACK")
+        self.assertEqual(plan["actionability"], "NOT_ACTIONABLE_OVEREXTENDED_WAITING_FOR_PULLBACK")
+        self.assertTrue(plan["extension_guard"]["is_overextended"])
+        self.assertIsNone(plan["entry_zone"])
+
     def test_recent_gap_count_detects_missing_bars_in_latest_window(self):
         rows = [candle(i, 10, 11, 9, 10.5) for i in [0, 1, 2, 4, 5, 8]]
         self.assertEqual(ath.count_recent_gaps(rows, "15m", 6), 3)
