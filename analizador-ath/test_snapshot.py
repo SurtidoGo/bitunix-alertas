@@ -76,6 +76,24 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result["breakout_retest"]["status"], "CONFIRMED")
         self.assertGreaterEqual(result["breakout_retest"]["breakout_relative_volume"], 1.5)
 
+    def test_trade_flow_snapshot_aggregates_reported_buy_sell_sides(self):
+        trades = []
+        for i in range(15):
+            trades.append({"p": "10", "v": "1", "s": "buy", "t": f"2027-01-01T00:00:{i:02d}Z"})
+        for i in range(5):
+            trades.append({"p": "10", "v": "1", "s": "sell", "t": f"2027-01-01T00:01:{i:02d}Z"})
+        result = ath.aggregate_trade_flow(trades, 12)
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["trade_count"], 20)
+        self.assertEqual(result["buy_side_quote_volume"], 150.0)
+        self.assertEqual(result["sell_side_quote_volume"], 50.0)
+        self.assertEqual(result["side_balance"], "BUY_SIDE_DOMINANT")
+
+    def test_trade_flow_marks_small_sample_as_unreliable(self):
+        result = ath.aggregate_trade_flow([{"p": "2", "v": "3", "s": "buy"}], 12)
+        self.assertEqual(result["status"], "LOW_SAMPLE")
+        self.assertEqual(result["side_balance"], "LOW_SAMPLE")
+
     def test_insufficient_history_does_not_produce_entry(self):
         structures = {
             "4h": {"last_price": 100, "supports": [], "resistances": [], "atr": 1},
