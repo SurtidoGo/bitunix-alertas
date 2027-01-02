@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import pathlib
 import unittest
 from unittest.mock import patch
@@ -145,11 +146,47 @@ class ResearchTests(unittest.TestCase):
         self.assertLessEqual(result["tvl_change_7d_pct"], 0)
         self.assertNotIn("tvl", result)
 
+    def test_custom_contract_does_not_inherit_curated_registry_evidence(self):
+        with patch.object(research, "bitunix_market_metadata", return_value={
+                "status": "OK", "data": {"base": "MAGMA", "quote": "USDT"}}), \
+             patch.object(research, "dexscreener_search", return_value={}), \
+             patch.object(research, "dexscreener_contract", return_value={}), \
+             patch.object(research, "sui_coin_metadata", return_value={}), \
+             patch.object(research, "defillama_protocol", return_value={}), \
+             patch.object(research, "google_news_rss", return_value={}), \
+             patch.object(research, "cryptopanic_news", return_value={}):
+            report = research.build_report("MAGMAUSDT", chain="sui", contract="0xother::coin::COIN",
+                                           defillama_slug="other")
+        self.assertEqual(report["project_identity"]["status"], "UNVERIFIED_SYMBOL_ONLY")
+        self.assertEqual(report["project_identity"]["evidence"], [])
+        self.assertEqual(report["known_audit_references"], [])
+
+    def test_sui_coin_metadata_converts_raw_total_supply_using_decimals(self):
+        with patch.object(research, "post_json", side_effect=[
+            {"result": {"name": "Magma Token", "symbol": "MAGMA", "decimals": 9}},
+            {"result": {"value": "1000000000000000000"}}
+        ]):
+            result = research.sui_coin_metadata("0xabc::magma::MAGMA")
+        self.assertEqual(result["symbol"], "MAGMA")
+        self.assertEqual(result["total_supply_tokens"], 1000000000.0)
+
+    def test_google_news_rss_parses_title_date_and_publisher(self):
+        xml = b"""<?xml version='1.0'?><rss><channel><item>
+        <title>Magma Finance update</title><link>https://example.com/news</link>
+        <pubDate>Thu, 01 Jan 2027 10:00:00 GMT</pubDate><source>Example News</source>
+        </item></channel></rss>"""
+        with patch.object(research.urllib.request, "urlopen", return_value=io.BytesIO(xml)):
+            result = research.google_news_rss("Magma Finance", "MAGMA")
+        self.assertEqual(result["result_count"], 1)
+        self.assertEqual(result["items"][0]["publisher"], "Example News")
+        self.assertEqual(result["items"][0]["url"], "https://example.com/news")
+
     def test_contract_pair_requires_chain_and_address(self):
         with patch.object(research, "request_json", return_value=[]):
             result = research.dexscreener_contract("solana", "abc")
-        self.assertEqual(result["identity_status"], "CONTRACT_LOOKUP")
+        self.assertEqual(result["identity_status"], "EXACT_CONTRACT_QUERY_MATCH")
         self.assertEqual(result["contract"], "abc")
+        self.assertEqual(result["pair_count"], 0)
 
 
 if __name__ == "__main__":
