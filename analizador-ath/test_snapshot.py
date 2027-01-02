@@ -1,6 +1,7 @@
 import importlib.util
 import pathlib
 import unittest
+from unittest.mock import patch
 
 MODULE = pathlib.Path(__file__).with_name("snapshot.py")
 SPEC = importlib.util.spec_from_file_location("ath_snapshot", MODULE)
@@ -59,6 +60,38 @@ class AnalyzerTests(unittest.TestCase):
         plan = ath.make_plan(structures, trends, {"pullback_volume_contracting": False})
         self.assertEqual(plan["decision"], "WAIT")
         self.assertIsNone(plan["entry_zone"])
+
+
+    def test_fetch_klines_continues_after_a_short_page(self):
+        step = ath.INTERVAL_MS["15m"]
+        now_ms = 1_800_000_000_000
+        end = (now_ms // step) * step
+
+        def api_rows(times):
+            return [{
+                "time": t, "open": "10", "high": "11", "low": "9",
+                "close": "10.5", "baseVol": "100", "quoteVol": "1000"
+            } for t in times]
+
+        newest = api_rows([end - step * i for i in range(1, 6)])
+        older_end = end - step * 5
+        older = api_rows([older_end - step * i for i in range(1, 6)])
+
+        with patch.object(ath.time, "time", return_value=now_ms / 1000), \
+             patch.object(ath, "get_json", side_effect=[newest, older, []]) as request:
+            candles = ath.fetch_klines("MAGMAUSDT", "15m", 7)
+
+        self.assertEqual(len(candles), 10)
+        self.assertEqual(request.call_count, 3)
+        self.assertLess(candles[0]["time"], candles[-1]["time"])
+
+    def test_structure_uses_live_reference_without_losing_closed_close(self):
+        rows = [candle(i, 10 + i, 10.3 + i, 9.7 + i, 10.05 + i) for i in range(12)]
+        result = ath.structure(rows, reference_price=30.0)
+        self.assertEqual(result["last_price"], 30.0)
+        self.assertEqual(result["last_closed_candle_close"], rows[-1]["close"])
+        self.assertEqual(result["price_reference"], "LIVE_TICKER")
+        self.assertIsNotNone(result["live_vs_last_close_pct"])
 
 
 if __name__ == "__main__":
