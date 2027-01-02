@@ -108,6 +108,8 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result["estimated_funding_cost_per_100_usdt_if_rate_unchanged"], 0.2)
         self.assertEqual(result["estimated_cost_by_notional_usdt_if_rate_unchanged"]["20"], 0.04)
         self.assertEqual(result["history_count"], 2)
+        self.assertEqual(result["history_max_rate_pct"], 0.0008)
+        self.assertIn("bitunix.com/api-docs", result["source_documentation"])
         self.assertIn("ratio real", " ".join(result["limitations"]).lower())
 
     def test_bitunix_funding_percent_is_not_misread_as_decimal_fraction(self):
