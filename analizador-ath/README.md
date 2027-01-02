@@ -14,7 +14,7 @@ GitHub Actions → **Analizador ATH - estructura y plan** → Run workflow.
 
 - Fuente principal: API pública Bitunix Futures (`fapi.bitunix.com`), sin claves privadas.
 - Velas cerradas 15m, 1h, 4h y 1D. El campo `quoteVol` se interpreta como volumen cotizado/turnover en USDT; `baseVol` como cantidad del activo.
-- Paginación hacia atrás con `endTime` exclusivo. Las páginas cortas no terminan por sí solas la descarga; existe un límite de páginas para evitar bucles de peticiones ante respuestas anómalas, y cualquier ventana no cubierta queda marcada como incompleta.
+- Paginación hacia atrás con `endTime` exclusivo. Las páginas cortas no terminan por sí solas la descarga; existe un límite de páginas para evitar bucles de peticiones ante respuestas anómalas, y cualquier ventana no cubierta queda marcada como incompleta. El JSON incluye los timestamps UTC exactos de los huecos y bloquea planes operativos si faltan velas recientes.
 - Valida OHLC positivos y coherentes, volúmenes no negativos, duplicados y huecos temporales.
 - Informa días solicitados/reales, cobertura, huecos, antigüedad de última vela y diferencia entre ticker vivo y último cierre 15m.
 - Precio vivo solo para referencia de mercado; indicadores y estructura se calculan con velas cerradas.
