@@ -194,47 +194,225 @@ def structure(candles, reference_price=None):
     }
 
 
-def volume_diagnostics(candles):
-    # Compare the latest completed impulse and pullback legs, not unrelated 4h totals.
-    if len(candles) < 24:
-        return {"status": "INSUFFICIENT_DATA"}
-    recent = candles[-24:]
-    ranges = [max(c["high"]-c["low"], 0) for c in recent]
-    # Choose the strongest directional 4-candle run in the last 20 candles.
-    best = None
-    for i in range(0, 16):
-        seg = recent[i:i+4]
-        move = seg[-1]["close"] / max(seg[0]["open"], 1e-12) - 1
-        score = abs(move)
-        if best is None or score > best[0]:
-            best = (score, i, move)
-    _, start, move = best
-    impulse = recent[start:start+4]
-    correction = recent[start+4:start+8]
-    if len(correction) < 4:
-        return {"status": "INSUFFICIENT_DATA"}
-    imp_vol = statistics.mean(c["quote_volume"] for c in impulse)
-    cor_vol = statistics.mean(c["quote_volume"] for c in correction)
-    imp_range = statistics.mean(ranges[start:start+4])
-    cor_range = statistics.mean(ranges[start+4:start+8])
-    ratio = cor_vol / imp_vol if imp_vol > 0 else None
+def _median(values):
+    clean = [float(v) for v in values if math.isfinite(float(v)) and float(v) >= 0]
+    return statistics.median(clean) if clean else 0.0
+
+
+def _candle_volume_metrics(candle, previous_close=None, volume_baseline=0.0, atr_value=None):
+    high, low = candle["high"], candle["low"]
+    open_price, close = candle["open"], candle["close"]
+    span = max(high - low, 1e-12)
+    body = abs(close - open_price)
+    clv = ((close - low) - (high - close)) / span
+    quote_volume = max(0.0, candle.get("quote_volume", 0.0))
+    rvol = quote_volume / volume_baseline if volume_baseline > 0 else None
+    range_atr = span / atr_value if atr_value and atr_value > 0 else None
     return {
-        "status": "OK" if ratio is not None else "INVALID_VOLUME",
-        "impulse_direction": "LONG" if move > 0 else "SHORT",
-        "impulse_change_pct": round(move * 100, 3),
-        "impulse_avg_quote_volume": imp_vol,
-        "pullback_avg_quote_volume": cor_vol,
-        "pullback_to_impulse_volume_ratio": round(ratio, 4) if ratio is not None else None,
-        "pullback_volume_contracting": bool(ratio is not None and ratio < 0.75),
-        "impulse_avg_range": imp_range,
-        "pullback_avg_range": cor_range,
-        "interpretation": (
-            "Volumen de corrección menor que el impulso; posible retroceso sano, requiere confirmación de precio."
-            if ratio is not None and ratio < 0.75 else
-            "La corrección no muestra contracción clara del volumen; no asumir retroceso sano."
-        )
+        "direction": "UP" if close > open_price else "DOWN" if close < open_price else "DOJI",
+        "close_location_pct": round((clv + 1) * 50, 2),
+        "clv": round(clv, 4),
+        "body_to_range": round(body / span, 4),
+        "upper_wick_pct": round((high - max(open_price, close)) / span * 100, 2),
+        "lower_wick_pct": round((min(open_price, close) - low) / span * 100, 2),
+        "quote_volume": quote_volume,
+        "relative_volume": round(rvol, 4) if rvol is not None else None,
+        "range_atr": round(range_atr, 4) if range_atr is not None else None,
+        "close_change_pct": round((close / previous_close - 1) * 100, 4)
+            if previous_close and previous_close > 0 else None,
     }
 
+
+def volume_diagnostics(candles):
+    """
+    OHLCV volume context. Directional measures are candle-based proxies, never
+    aggressor-side buy/sell volume, CVD, or institutional order flow.
+    """
+    minimum = 24
+    if len(candles) < minimum:
+        return {"status": "INSUFFICIENT_DATA", "method": "OHLCV_QUOTE_VOLUME"}
+
+    recent = candles[-40:]
+    quote_volumes = [max(0.0, float(c.get("quote_volume", 0) or 0)) for c in recent]
+    if not any(v > 0 for v in quote_volumes):
+        return {
+            "status": "INVALID_VOLUME",
+            "method": "OHLCV_QUOTE_VOLUME",
+            "interpretation": "Bitunix no devolvió volumen cotizado útil; no evaluar señales de volumen."
+        }
+
+    # Baseline excludes the current candle to avoid self-inflating relative volume.
+    baseline_values = quote_volumes[-21:-1]
+    baseline_median = _median(baseline_values)
+    baseline_mean = statistics.mean(baseline_values) if baseline_values else 0.0
+    atr_value = atr(recent, 14)
+    last = recent[-1]
+    previous = recent[-2]
+    last_metrics = _candle_volume_metrics(last, previous["close"], baseline_median, atr_value)
+
+    metrics = []
+    for i, candle in enumerate(recent):
+        prior = recent[i - 1]["close"] if i else None
+        local_baseline = _median([
+            x["quote_volume"] for x in recent[max(0, i - 20):i]
+        ])
+        metrics.append(_candle_volume_metrics(candle, prior, local_baseline, atr_value))
+
+    # Directional volume proxy: sign volume by candle close vs previous close.
+    # It is not trade-side delta and must never be named buy/sell volume.
+    signed = []
+    for i, candle in enumerate(recent):
+        if i == 0:
+            signed.append(0.0)
+        elif candle["close"] > recent[i - 1]["close"]:
+            signed.append(candle["quote_volume"])
+        elif candle["close"] < recent[i - 1]["close"]:
+            signed.append(-candle["quote_volume"])
+        else:
+            signed.append(0.0)
+    total_volume = sum(quote_volumes)
+    obv_proxy = sum(signed)
+    obv_proxy_pct = obv_proxy / total_volume * 100 if total_volume else 0.0
+
+    # Chaikin Money Flow-style location-weighted volume proxy.
+    cmf_window = recent[-20:]
+    cmf_numerator = 0.0
+    cmf_denominator = 0.0
+    for candle in cmf_window:
+        span = max(candle["high"] - candle["low"], 1e-12)
+        multiplier = ((candle["close"] - candle["low"]) -
+                      (candle["high"] - candle["close"])) / span
+        vol = max(0.0, candle.get("quote_volume", 0.0))
+        cmf_numerator += multiplier * vol
+        cmf_denominator += vol
+    cmf = cmf_numerator / cmf_denominator if cmf_denominator else 0.0
+
+    last8 = recent[-8:]
+    up_bar_volume = sum(c["quote_volume"] for i, c in enumerate(last8)
+                        if c["close"] > c["open"])
+    down_bar_volume = sum(c["quote_volume"] for i, c in enumerate(last8)
+                          if c["close"] < c["open"])
+    last8_total = up_bar_volume + down_bar_volume
+    up_bar_share = up_bar_volume / last8_total if last8_total else None
+
+    # Volume-spread interpretation: high effort with poor progress/rejection
+    # is a warning of absorption/indecision, not proof of who absorbed it.
+    rvol = last_metrics["relative_volume"]
+    close_location = last_metrics["close_location_pct"]
+    body_ratio = last_metrics["body_to_range"]
+    range_atr = last_metrics["range_atr"]
+    high_volume = rvol is not None and rvol >= 1.5
+    if high_volume and last_metrics["direction"] == "UP" and close_location >= 70 and body_ratio >= 0.5:
+        effort_result = "HIGH_VOLUME_BULLISH_PROGRESS"
+    elif high_volume and last_metrics["direction"] == "DOWN" and close_location <= 30 and body_ratio >= 0.5:
+        effort_result = "HIGH_VOLUME_BEARISH_PROGRESS"
+    elif high_volume and close_location <= 40:
+        effort_result = "HIGH_VOLUME_UPPER_REJECTION"
+    elif high_volume and close_location >= 60 and last_metrics["direction"] == "DOWN":
+        effort_result = "HIGH_VOLUME_LOWER_REJECTION"
+    elif high_volume and (body_ratio < 0.3 or (range_atr is not None and range_atr < 0.65)):
+        effort_result = "HIGH_VOLUME_LOW_PROGRESS"
+    else:
+        effort_result = "NO_EXTREME_EFFORT_RESULT"
+
+    # Analyze a recent swing from the lowest low to highest high (or reverse).
+    # This is deliberately labeled heuristic and only calls it a pullback if
+    # price actually retraced after the impulse extreme.
+    swing = {"status": "NO_CLEAR_SWING", "method": "RECENT_16_CANDLE_EXTREMES"}
+    swing_rows = recent[-16:]
+    low_i = min(range(len(swing_rows)), key=lambda i: swing_rows[i]["low"])
+    high_i = max(range(len(swing_rows)), key=lambda i: swing_rows[i]["high"])
+    if low_i < high_i:
+        impulse_rows = swing_rows[low_i:high_i + 1]
+        retrace_rows = swing_rows[high_i + 1:]
+        impulse_move = (swing_rows[high_i]["high"] / max(swing_rows[low_i]["low"], 1e-12) - 1) * 100
+        retraced = bool(retrace_rows and retrace_rows[-1]["close"] < swing_rows[high_i]["high"])
+        direction = "LONG"
+    elif high_i < low_i:
+        impulse_rows = swing_rows[high_i:low_i + 1]
+        retrace_rows = swing_rows[low_i + 1:]
+        impulse_move = (swing_rows[low_i]["low"] / max(swing_rows[high_i]["high"], 1e-12) - 1) * 100
+        retraced = bool(retrace_rows and retrace_rows[-1]["close"] > swing_rows[low_i]["low"])
+        direction = "SHORT"
+    else:
+        impulse_rows, retrace_rows, impulse_move, retraced, direction = [], [], 0.0, False, "NONE"
+
+    if len(impulse_rows) >= 3 and len(retrace_rows) >= 2 and retraced:
+        impulse_volume = statistics.mean(c["quote_volume"] for c in impulse_rows)
+        retrace_volume = statistics.mean(c["quote_volume"] for c in retrace_rows)
+        ratio = retrace_volume / impulse_volume if impulse_volume > 0 else None
+        swing = {
+            "status": "PULLBACK_CANDIDATE",
+            "direction": direction,
+            "impulse_change_pct": round(impulse_move, 3),
+            "impulse_candles": len(impulse_rows),
+            "pullback_candles": len(retrace_rows),
+            "impulse_avg_quote_volume": round(impulse_volume, 6),
+            "pullback_avg_quote_volume": round(retrace_volume, 6),
+            "pullback_to_impulse_volume_ratio": round(ratio, 4) if ratio is not None else None,
+            "pullback_volume_contracting": bool(ratio is not None and ratio < 0.75),
+            "interpretation": (
+                "El retroceso tiene menor volumen medio que el impulso; posible pérdida de presión contraria, "
+                "pero requiere defensa de nivel y confirmación de precio."
+                if ratio is not None and ratio < 0.75 else
+                "El retroceso no muestra contracción clara de volumen; no clasificarlo como saludable."
+            )
+        }
+
+    # A recovery is a candle-close condition, not a live-ticker condition.
+    bullish_recovery = bool(
+        last["close"] > last["open"] and
+        last["close"] > previous["high"] and
+        rvol is not None and rvol >= 1.2 and
+        close_location >= 70 and body_ratio >= 0.45
+    )
+    bearish_recovery = bool(
+        last["close"] < last["open"] and
+        last["close"] < previous["low"] and
+        rvol is not None and rvol >= 1.2 and
+        close_location <= 30 and body_ratio >= 0.45
+    )
+
+    volume_state = "NEUTRAL"
+    if cmf >= 0.15 and obv_proxy_pct >= 10:
+        volume_state = "POSITIVE_PARTICIPATION_PROXY"
+    elif cmf <= -0.15 and obv_proxy_pct <= -10:
+        volume_state = "NEGATIVE_PARTICIPATION_PROXY"
+    elif abs(cmf) < 0.05 and abs(obv_proxy_pct) < 5:
+        volume_state = "BALANCED_OR_INDECISIVE"
+
+    return {
+        "status": "OK",
+        "method": "BITUNIX_OHLCV_QUOTE_VOLUME",
+        "baseline": {
+            "lookback_candles": len(baseline_values),
+            "quote_volume_median": round(baseline_median, 6),
+            "quote_volume_mean": round(baseline_mean, 6),
+            "relative_volume_reference": "current closed candle / median of prior 20 closed candles"
+        },
+        "latest_candle": last_metrics,
+        "volume_state_proxy": volume_state,
+        "obv_directional_proxy_pct": round(obv_proxy_pct, 3),
+        "cmf20_proxy": round(cmf, 4),
+        "last_8_candles_up_bar_volume_share": round(up_bar_share, 4) if up_bar_share is not None else None,
+        "last_8_candles_up_bar_quote_volume": round(up_bar_volume, 6),
+        "last_8_candles_down_bar_quote_volume": round(down_bar_volume, 6),
+        "effort_vs_result": effort_result,
+        "swing_volume_analysis": swing,
+        "bullish_recovery_confirmed": bullish_recovery,
+        "bearish_recovery_confirmed": bearish_recovery,
+        "recent_relative_volume": [
+            {"time": c["time"], "relative_volume": metrics[i]["relative_volume"],
+             "direction": metrics[i]["direction"], "close_location_pct": metrics[i]["close_location_pct"]}
+            for i, c in enumerate(recent[-5:], start=len(recent)-5)
+        ],
+        "limitations": [
+            "El volumen cotizado mide actividad negociada, no compras netas.",
+            "OBV/CMF y volumen por color de vela son proxies OHLCV; no son CVD ni delta agresor.",
+            "Volumen alto con poco avance puede sugerir absorción o indecisión, pero no identifica al participante.",
+            "Los umbrales son filtros heurísticos, no probabilidades ni una ventaja estadística demostrada."
+        ],
+    }
 
 def trend_state(candles):
     closes = [c["close"] for c in candles]
