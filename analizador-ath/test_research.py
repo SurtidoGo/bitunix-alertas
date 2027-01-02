@@ -215,6 +215,7 @@ class ResearchTests(unittest.TestCase):
         result = research.assess_unlock_schedule(flags)
         self.assertEqual(result["status"], "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION")
         self.assertEqual(result["reported_amounts_millions"], [23.12, 23.89])
+        self.assertEqual(result["materially_distinct_amount_groups_millions"], [[23.12], [23.89]])
         self.assertEqual(result["reported_day_mentions"], ["Jan 1", "Jan 16"])
 
     def test_curated_unlock_references_surface_january_date_conflict(self):
@@ -226,6 +227,7 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["status"], "CONFLICTING_THIRD_PARTY_UNLOCK_REPORTS_REQUIRES_PRIMARY_CONFIRMATION")
         self.assertEqual(result["reported_day_mentions"], ["Jan 1", "Jan 16"])
         self.assertEqual(result["reported_amounts_millions"], [23.1, 23.89])
+        self.assertEqual(result["materially_distinct_amount_groups_millions"], [[23.1], [23.89]])
 
     def test_dex_pool_liquidity_concentration_is_measured_only_across_returned_pools(self):
         source = {"status": "OK", "data": {"pairs": [
