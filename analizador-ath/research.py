@@ -357,14 +357,19 @@ def google_news_rss(project_name, symbol):
             root = ET.fromstring(response.read())
         for item in root.findall("./channel/item")[:20]:
             url = item.findtext("link")
-            if not url:
+            title = item.findtext("title") or ""
+            title_lower = title.lower()
+            project_match = project_name.lower() in title_lower
+            symbol_match = symbol.upper() in title.upper()
+            if not url or not (project_match or symbol_match):
                 continue
             unique[url] = {
-                "title": item.findtext("title"),
+                "title": title,
                 "url": url,
                 "published_at": item.findtext("pubDate"),
                 "publisher": item.findtext("source"),
-                "matched_query": query
+                "matched_query": query,
+                "relevance": "PROJECT_NAME_MATCH" if project_match else "TICKER_ONLY_REVIEW"
             }
     items = list(unique.values())
     items.sort(key=lambda x: x.get("published_at") or "", reverse=True)
@@ -373,6 +378,7 @@ def google_news_rss(project_name, symbol):
         "result_count": len(items),
         "items": items[:30],
         "limitations": ["Agregador de noticias; revisar la fuente original.",
+                        "Se descartan resultados sin coincidencia del nombre del proyecto o ticker, pero los resultados TICKER_ONLY_REVIEW aún pueden ser homónimos.",
                         "La consulta específica busca unlocks, vesting, tokenomics y seguridad, pero no sustituye un calendario oficial.",
                         "Una noticia o titular no demuestra que el evento haya ocurrido ni su impacto en precio."]
     }
