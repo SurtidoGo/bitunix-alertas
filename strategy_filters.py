@@ -158,3 +158,15 @@ def evaluar_libro_ordenes(datos):
         }
     except (TypeError, ValueError, IndexError, KeyError):
         return None
+
+
+
+def confirmar_volumen(df, lado, minimo=1.20):
+    """Confirma que la última vela cerrada tiene RVOL suficiente."""
+    if df is None or len(df) < 1 or lado not in ("LONG", "SHORT"):
+        return False
+    try:
+        valor = float(df.iloc[-1].get("vol_ratio", 0.0))
+        return bool(math.isfinite(valor) and valor >= float(minimo))
+    except (TypeError, ValueError):
+        return False
