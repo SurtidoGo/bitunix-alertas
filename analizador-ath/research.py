@@ -501,7 +501,7 @@ def build_report(symbol, chain=None, contract=None, defillama_slug=None, referen
         "La liquidez de un pool DEX puede ser reducida y no equivale a profundidad del contrato perpetuo.",
         "TVL del protocolo no es capitalización ni valor atribuible directamente al token.",
         "Noticias y publicaciones sociales no demuestran veracidad ni causalidad del movimiento.",
-        "Sin fuente social autenticada no se reporta sentimiento de comunidad; ausencia de datos no equivale a sentimiento neutral.");
+        "Sin fuente social autenticada no se reporta sentimiento de comunidad; ausencia de datos no equivale a sentimiento neutral.",
         "Ausencia de datos no significa ausencia de riesgo o de noticias.",
         "No se usa CoinGecko ni se requiere su API key."
     ]
