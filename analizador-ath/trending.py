@@ -357,7 +357,7 @@ def main():
             "selected_after_quality_ranking": len(selected_results),
             "screened_out_after_quality_ranking": len(screened_out),
             "ranking_method": "First select positive 24h momentum with minimum liquidity, analyze up to 2x the requested count, then rank by multi-timeframe trend/MACD, LONG pullback volume contraction, breakout-retest, extension and recent data continuity. Heuristic watchlist score, not probability.",
-            "positive_momentum_candidates": sum(1 for x in results if x.get("long_momentum_eligible")),
+            "positive_momentum_in_analyzed_pool": sum(1 for x in results if x.get("long_momentum_eligible")),
             "negative_or_flat_fallbacks": 0,
             "requested_liquid_universe": args.universe,
             "minimum_quote_volume_24h_usdt": MIN_QUOTE_VOLUME_24H_USDT,
@@ -383,8 +383,10 @@ def main():
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(report, handle, ensure_ascii=False, indent=2)
     print(json.dumps({
-        "output": args.out, "analyzed": len(results),
-        "ready": sum(x.get("analysis_status") in ("ANALYSIS_READY", "ANALYSIS_READY_WITH_GAPS") for x in results),
+        "output": args.out, "candidate_pool": len(candidates),
+        "analyzed": len(results), "selected": len(selected_results),
+        "ready_in_selected": len(selected_results),
+        "screened_out": len(screened_out),
         "generated_at_utc": report["generated_at_utc"]
     }, ensure_ascii=False))
     return 0 if results else 2
