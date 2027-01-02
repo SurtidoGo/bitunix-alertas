@@ -25,6 +25,7 @@ GitHub Actions → **Analizador ATH - estructura y plan** → Run workflow.
 - Pools aproximados de máximos/mínimos iguales.
 - Order blocks heurísticos (última vela opuesta antes de desplazamiento); no representan actividad institucional observada.
 - SMA20/SMA50 y alineación 15m/1h/4h/1D.
+- Detector de cruces SMA20/SMA50 por temporalidad: cruces alcistas/bajistas recientes (últimas 5 velas cerradas) y cruces próximos cuando la separación es <=1.5%, se estrecha y la SMA20 se inclina en la dirección esperada. Se reporta en `trend_alignment.<tf>.moving_average_cross`; es una alerta de vigilancia, no una entrada automática ni una predicción garantizada.
 - Plan LONG condicional. El bot no fuerza una entrada y puede devolver WAIT / WAIT_PULLBACK / SETUP_IN_REVIEW.
 
 ## Modelo de volumen v3
