@@ -89,6 +89,9 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("::magma::MAGMA", asset["contract"])
         self.assertEqual(asset["defillama_slug"], "magma")
         self.assertGreaterEqual(len(asset["identity_sources"]), 2)
+        claims = asset["project_tokenomics_claims"]
+        self.assertEqual(sum(x["share_pct"] for x in claims["allocation"]), 100)
+        self.assertEqual(claims["unlock_schedule_status"], "RULES_PUBLISHED_EXACT_DATES_NOT_FULLY_VERIFIED")
 
     def test_bitunix_market_metadata_confirms_base_quote_not_token_address(self):
         payload = {"code": 0, "data": [{
