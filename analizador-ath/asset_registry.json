@@ -54,7 +54,42 @@
         "loyalty tiers and access"
       ],
       "source": "https://magma-finance-1.gitbook.io/magma-finance/tokenomics/introducing-usdmagma",
-      "verification_note": "Compare against Sui GraphQL on-chain total supply. This does not reveal circulating supply, vesting wallets or actual holder concentration."
+      "verification_note": "Compare against Sui GraphQL on-chain total supply. This does not reveal circulating supply, vesting wallets or actual holder concentration.",
+      "allocation": [
+        {
+          "allocation": "Ecosystem reserve",
+          "share_pct": 51,
+          "vesting": "Linear over 48 months"
+        },
+        {
+          "allocation": "Community incentives / airdrop",
+          "share_pct": 10,
+          "vesting": "At TGE"
+        },
+        {
+          "allocation": "Contributors",
+          "share_pct": 15,
+          "vesting": "12-month cliff, then linear over 24 months"
+        },
+        {
+          "allocation": "Investors",
+          "share_pct": 15,
+          "vesting": "12-month cliff, then linear over 24 months"
+        },
+        {
+          "allocation": "Foundation / marketing",
+          "share_pct": 7,
+          "vesting": "Exact release schedule not stated in the referenced material"
+        },
+        {
+          "allocation": "Liquidity",
+          "share_pct": 2,
+          "vesting": "At TGE"
+        }
+      ],
+      "allocation_source": "https://feed-content.bithumb.com/cms/6d59e709-f75a-4397-b63b-e65060a0c681.pdf",
+      "vesting_caveat": "Project materials state linear vesting and cliffs but do not provide a fully machine-readable dated release calendar in the sources used here. Do not calculate exact release dates from these rules alone.",
+      "unlock_schedule_status": "RULES_PUBLISHED_EXACT_DATES_NOT_FULLY_VERIFIED"
     }
   }
 }
