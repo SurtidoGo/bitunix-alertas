@@ -1,0 +1,49 @@
+{
+  "MAGMA": {
+    "project_name": "Magma Finance",
+    "chain": "sui",
+    "contract": "0x9f854b3ad20f8161ec0886f15f4a1752bf75d22261556f14cc8d3a1c5d50e529::magma::MAGMA",
+    "defillama_slug": "magma",
+    "identity_sources": [
+      {
+        "source": "Binance official futures listing announcement",
+        "url": "https://www.binance.com/en-PH/support/announcement/detail/f5765e4f306042bd8a0cebf546fafd78",
+        "supports": "Maps MAGMA to Magma Finance and publishes the Sui coin type address."
+      },
+      {
+        "source": "Magma Finance official tokenomics documentation",
+        "url": "https://magma-finance-1.gitbook.io/magma-finance/tokenomics/introducing-usdmagma",
+        "supports": "States MAGMA ticker, Sui chain, maximum supply and exact coin type."
+      }
+    ],
+    "project_references": [
+      {
+        "source": "Magma Finance official tokenomics",
+        "url": "https://magma-finance-1.gitbook.io/magma-finance/tokenomics/introducing-usdmagma",
+        "note": "Project-published claims; independently verify supply distribution and unlock schedules."
+      },
+      {
+        "source": "DeFiLlama protocol page",
+        "url": "https://defillama.com/protocol/magma",
+        "note": "Protocol TVL, fees and revenue metrics; these are protocol metrics, not token valuation."
+      }
+    ],
+    "audit_references": [
+      {
+        "auditor": "Zellic",
+        "date": "2025-01-31",
+        "url": "https://reports.zellic.io/publications/magma-finance/",
+        "scope": "CLMM component and voter/gauge components listed in the report.",
+        "reported_findings": {
+          "critical": 0,
+          "high": 0,
+          "medium": 0,
+          "low": 2
+        },
+        "scope_warning": "The report itself notes a scope increase and limitations in testing depth for some components; it does not prove all current deployed contracts are audited or vulnerability-free."
+      }
+    ],
+    "registry_status": "CURATED_FROM_PRIMARY_SOURCES",
+    "mapping_warning": "This registry maps the MAGMA ticker to a project token using independent primary references. Bitunix trading_pairs confirms the futures base symbol but does not publish a blockchain contract address, so this is not direct Bitunix contract attestation."
+  }
+}
